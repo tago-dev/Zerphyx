@@ -79,7 +79,7 @@ class PowerManager:
         # Already on High Performance
         if current.lower() == POWER_PLAN_HIGH_PERFORMANCE.lower():
             self._logger.info("Already on High Performance plan")
-            self._original_plan_guid = current
+            self._original_plan_guid = None
             return OptimizationResult(
                 success=True,
                 action="power_plan_switch",
@@ -102,6 +102,7 @@ class PowerManager:
                 self._logger.error(
                     f"Failed to set power plan: {result.stderr.strip()}"
                 )
+                self._original_plan_guid = None
                 return OptimizationResult(
                     success=False,
                     action="power_plan_switch",
@@ -136,9 +137,9 @@ class PowerManager:
         """Restore the power plan that was active before optimization."""
         if self._original_plan_guid is None:
             return OptimizationResult(
-                success=False,
+                success=True,
                 action="power_plan_restore",
-                message="No original power plan stored to restore",
+                message="No original power plan stored. Nothing to restore.",
             )
 
         try:

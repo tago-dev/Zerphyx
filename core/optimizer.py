@@ -62,6 +62,26 @@ class ZerphyxOptimizer:
         """Whether competitive mode is currently active."""
         return self._state.is_competitive_mode
 
+    def _is_effective_optimization(self, result: OptimizationResult) -> bool:
+        """Return ``True`` when a result represents an applied optimization."""
+        if not result.success:
+            return False
+
+        if result.action == "power_plan_switch":
+            return result.original_value != result.new_value
+
+        if result.action == "process_priority":
+            return result.original_value != result.new_value
+
+        return False
+
+    def _has_restorable_state(self) -> bool:
+        """Return ``True`` if services still hold restorable state."""
+        return bool(
+            self._power_manager.original_plan_guid
+            or self._process_service.original_priorities
+        )
+
     # ------------------------------------------------------------------
     # Environment validation
     # ------------------------------------------------------------------
@@ -111,30 +131,48 @@ class ZerphyxOptimizer:
             self._logger.error("Environment validation failed — aborting")
             return results
 
+        applied_changes: List[OptimizationResult] = []
+
         # 2 — Power plan
         power_result = self._power_manager.set_high_performance()
         results.append(power_result)
-        if power_result.success:
+        if self._is_effective_optimization(power_result):
             self._state.original_power_plan = self._power_manager.original_plan_guid
+            applied_changes.append(power_result)
         else:
-            self._logger.warning(
-                "Power plan switch failed — continuing with remaining steps"
-            )
+            self._state.original_power_plan = None
+            if not power_result.success:
+                self._logger.warning(
+                    "Power plan switch failed — continuing with remaining steps"
+                )
+            else:
+                self._logger.info("Power plan already optimal — no switch required")
 
         # 3 — Game process priority
         process_result = self._process_manager.detect_and_optimize()
         results.append(process_result)
-        if self._process_manager.optimized_pid:
+        if (
+            self._is_effective_optimization(process_result)
+            and self._process_manager.optimized_pid
+        ):
             self._state.optimized_process_pid = self._process_manager.optimized_pid
+            applied_changes.append(process_result)
+        else:
+            self._state.optimized_process_pid = None
 
         # Finalize state
-        self._state.is_competitive_mode = True
-        self._state.modifications.extend(results)
+        self._state.is_competitive_mode = bool(applied_changes)
+        self._state.modifications.extend(applied_changes)
 
         ok = sum(1 for r in results if r.success)
-        self._logger.info(
-            f"Competitive Mode ACTIVE  ({ok}/{len(results)} operations succeeded)"
-        )
+        if self._state.is_competitive_mode:
+            self._logger.info(
+                f"Competitive Mode ACTIVE  ({ok}/{len(results)} operations succeeded)"
+            )
+        else:
+            self._logger.info(
+                "Competitive Mode NOT activated — no effective optimizations were applied"
+            )
         return results
 
     def deactivate_competitive_mode(self) -> List[OptimizationResult]:
@@ -144,12 +182,13 @@ class ZerphyxOptimizer:
         """
         results: List[OptimizationResult] = []
 
-        if not self._state.is_competitive_mode:
+        if not self._state.is_competitive_mode and not self._has_restorable_state():
             results.append(
                 OptimizationResult(
-                    success=False,
+                    success=True,
                     action="competitive_mode",
-                    message="Competitive mode is not active",
+                    message="Competitive mode already inactive. Nothing to restore.",
+                    new_value="noop",
                 )
             )
             return results
@@ -158,22 +197,81 @@ class ZerphyxOptimizer:
         self._logger.info("DEACTIVATING COMPETITIVE MODE")
         self._logger.info("=" * 50)
 
+        attempted_restores = 0
+        failed_restores = 0
+
         # 1 — Restore power plan
-        power_result = self._power_manager.restore_original()
+        if self._power_manager.original_plan_guid:
+            attempted_restores += 1
+            power_result = self._power_manager.restore_original()
+        else:
+            power_result = OptimizationResult(
+                success=True,
+                action="power_plan_restore",
+                message="No power plan changes to restore",
+            )
         results.append(power_result)
+        if not power_result.success:
+            failed_restores += 1
 
         # 2 — Restore process priorities
-        process_result = self._process_manager.restore()
+        if self._process_service.original_priorities:
+            attempted_restores += 1
+            process_result = self._process_manager.restore()
+        else:
+            process_result = OptimizationResult(
+                success=True,
+                action="priority_restore",
+                message="No process priorities to restore",
+            )
         results.append(process_result)
+        if not process_result.success:
+            failed_restores += 1
+
+        if attempted_restores == 0:
+            summary = OptimizationResult(
+                success=True,
+                action="competitive_mode_restore_summary",
+                message="No changes detected. Nothing required restoration.",
+                new_value="noop",
+            )
+        elif failed_restores == 0:
+            summary = OptimizationResult(
+                success=True,
+                action="competitive_mode_restore_summary",
+                message="Restoration completed successfully.",
+                new_value="complete",
+            )
+        elif failed_restores < attempted_restores:
+            summary = OptimizationResult(
+                success=False,
+                action="competitive_mode_restore_summary",
+                message=(
+                    "Restoration partially completed. "
+                    "Some changes could not be reverted."
+                ),
+                new_value="partial",
+            )
+        else:
+            summary = OptimizationResult(
+                success=False,
+                action="competitive_mode_restore_summary",
+                message="Restoration failed. Manual verification is required.",
+                new_value="failed",
+            )
+        results.append(summary)
 
         # Clear state
         self._state = OptimizationState()
 
-        ok = sum(1 for r in results if r.success)
-        self._logger.info(
-            f"Competitive Mode DEACTIVATED  "
-            f"({ok}/{len(results)} restorations succeeded)"
-        )
+        if summary.new_value == "complete":
+            self._logger.info("Competitive Mode DEACTIVATED (restoration complete)")
+        elif summary.new_value == "partial":
+            self._logger.warning("Competitive Mode DEACTIVATED (restoration partial)")
+        elif summary.new_value == "failed":
+            self._logger.error("Competitive Mode DEACTIVATED (restoration failed)")
+        else:
+            self._logger.info("Competitive Mode DEACTIVATED (no changes to restore)")
         return results
 
     # ------------------------------------------------------------------

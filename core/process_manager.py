@@ -65,7 +65,9 @@ class ProcessManager:
 
     def restore(self) -> OptimizationResult:
         """Restore all process priorities modified by this manager."""
-        if self._optimized_pid is None:
+        if not self._service.original_priorities:
+            self._optimized_pid = None
+            self._optimized_game = None
             return OptimizationResult(
                 success=True,
                 action="priority_restore",
@@ -78,10 +80,14 @@ class ProcessManager:
 
         failed = [r for r in results if not r.success]
         if failed:
+            restored = len(results) - len(failed)
             return OptimizationResult(
                 success=False,
                 action="priority_restore",
-                message=f"Failed to restore {len(failed)} process(es)",
+                message=(
+                    f"Partially restored process priorities "
+                    f"({restored}/{len(results)} restored)"
+                ),
             )
 
         return OptimizationResult(

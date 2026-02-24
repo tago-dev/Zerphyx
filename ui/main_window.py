@@ -160,6 +160,7 @@ class MainWindow(QMainWindow):
         self._optimizer = ZerphyxOptimizer()
         self._worker: Optional[_OptimizationWorker] = None
         self._is_active = False
+        self._last_toggle_activate: Optional[bool] = None
 
         self._setup_window()
         self._build_ui()
@@ -270,6 +271,7 @@ class MainWindow(QMainWindow):
     @pyqtSlot()
     def _on_toggle_competitive(self) -> None:
         activate = not self._optimizer.is_competitive_mode
+        self._last_toggle_activate = activate
 
         self._toggle_btn.setEnabled(False)
         self._set_status("Activating..." if activate else "Deactivating...")
@@ -283,9 +285,17 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(list)
     def _on_results(self, results: List[OptimizationResult]) -> None:
+        restore_summary = None
         for r in results:
+            if r.action == "competitive_mode_restore_summary":
+                restore_summary = r
+                continue
             icon = "+" if r.success else "x"
             self._log(f"  [{icon}] {r.message}")
+
+        if restore_summary is not None:
+            icon = "+" if restore_summary.success else "!"
+            self._log(f"  [{icon}] {restore_summary.message}")
 
         self._is_active = self._optimizer.is_competitive_mode
 
@@ -296,7 +306,20 @@ class MainWindow(QMainWindow):
         else:
             self._toggle_btn.setText("ACTIVATE COMPETITIVE MODE")
             self._toggle_btn.setStyleSheet(_BTN_DEFAULT)
-            self._set_status("Ready")
+
+            if self._last_toggle_activate is False and restore_summary is not None:
+                if restore_summary.new_value == "partial":
+                    self._set_status("MODE OFF - RESTORE PARTIAL", warning=True)
+                elif restore_summary.new_value == "failed":
+                    self._set_status("MODE OFF - RESTORE FAILED", warning=True)
+                elif restore_summary.new_value == "noop":
+                    self._set_status("Ready (nothing to restore)")
+                else:
+                    self._set_status("Ready")
+            elif self._last_toggle_activate is True:
+                self._set_status("No optimizations applied", warning=True)
+            else:
+                self._set_status("Ready")
 
         self._toggle_btn.setEnabled(True)
         self._refresh_game_detection()

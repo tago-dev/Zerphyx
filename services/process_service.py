@@ -60,6 +60,15 @@ class ProcessService:
             proc = psutil.Process(pid)
             original_nice = proc.nice()
 
+            if original_nice == psutil.HIGH_PRIORITY_CLASS:
+                return OptimizationResult(
+                    success=True,
+                    action="process_priority",
+                    message=f"Process PID {pid} is already at HIGH priority",
+                    original_value=original_nice,
+                    new_value=original_nice,
+                )
+
             self._original_priorities[pid] = original_nice
 
             proc.nice(psutil.HIGH_PRIORITY_CLASS)
@@ -106,9 +115,9 @@ class ProcessService:
         """Restore the original priority for *pid*."""
         if pid not in self._original_priorities:
             return OptimizationResult(
-                success=False,
+                success=True,
                 action="priority_restore",
-                message=f"No original priority stored for PID {pid}",
+                message=f"No stored priority for PID {pid}. Nothing to restore.",
             )
 
         original = self._original_priorities[pid]
@@ -144,6 +153,13 @@ class ProcessService:
                 success=False,
                 action="priority_restore",
                 message=f"Access denied restoring priority for PID {pid}",
+            )
+        except Exception as e:
+            self._logger.error(f"Unexpected restore error for PID {pid}: {e}")
+            return OptimizationResult(
+                success=False,
+                action="priority_restore",
+                message=f"Failed to restore priority for PID {pid}: {e}",
             )
 
     def restore_all_priorities(self) -> list[OptimizationResult]:
