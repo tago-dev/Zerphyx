@@ -1,1 +1,5 @@
-"""Zerphyx UI layer — PyQt6 interface."""
+"""Pacote de interface do usuario."""
+
+from .main_window import MainWindow
+
+__all__ = ["MainWindow"]

@@ -1,19 +1,15 @@
-"""Process priority management service.
-
-Finds running game processes and adjusts their scheduling priority.
-Stores original priorities for safe rollback.
-"""
+"""Adapter Windows para deteccao e prioridade de processos."""
 
 from typing import Optional
 
 import psutil
 
-from utils.config import GAME_PROCESSES, OptimizationResult
-from utils.logger import get_logger
+from infrastructure.logging_and_config import get_logger
+from infrastructure.logging_and_config.settings import GAME_PROCESSES, OptimizationResult
 
 
-class ProcessService:
-    """OS-level process priority operations."""
+class ProcessAdapter:
+    """Operacoes de processo em nivel de sistema operacional."""
 
     def __init__(self) -> None:
         self._logger = get_logger()
@@ -21,14 +17,9 @@ class ProcessService:
 
     @property
     def original_priorities(self) -> dict[int, int]:
-        """Map of PID -> original priority for modified processes."""
         return self._original_priorities.copy()
 
-    # ------------------------------------------------------------------
-    # Detection
-    # ------------------------------------------------------------------
     def find_game_process(self) -> Optional[psutil.Process]:
-        """Return the first supported game process found, or ``None``."""
         game_executables = set(GAME_PROCESSES.values())
 
         for proc in psutil.process_iter(["pid", "name"]):
@@ -41,21 +32,15 @@ class ProcessService:
                     return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-
         return None
 
     def get_game_name(self, process_name: str) -> str:
-        """Return the friendly game name for a given executable name."""
         for game, exe in GAME_PROCESSES.items():
             if exe.lower() == process_name.lower():
                 return game
         return process_name
 
-    # ------------------------------------------------------------------
-    # Priority management
-    # ------------------------------------------------------------------
     def set_high_priority(self, pid: int) -> OptimizationResult:
-        """Elevate *pid* to ``HIGH_PRIORITY_CLASS``."""
         try:
             proc = psutil.Process(pid)
             original_nice = proc.nice()
@@ -70,7 +55,6 @@ class ProcessService:
                 )
 
             self._original_priorities[pid] = original_nice
-
             proc.nice(psutil.HIGH_PRIORITY_CLASS)
 
             name = proc.name()
@@ -87,7 +71,6 @@ class ProcessService:
                 original_value=original_nice,
                 new_value=psutil.HIGH_PRIORITY_CLASS,
             )
-
         except psutil.NoSuchProcess:
             return OptimizationResult(
                 success=False,
@@ -103,16 +86,15 @@ class ProcessService:
                     "Ensure administrator privileges."
                 ),
             )
-        except Exception as e:
-            self._logger.error(f"Failed to set priority for PID {pid}: {e}")
+        except Exception as exc:
+            self._logger.error(f"Failed to set priority for PID {pid}: {exc}")
             return OptimizationResult(
                 success=False,
                 action="process_priority",
-                message=f"Failed to set priority: {e}",
+                message=f"Failed to set priority: {exc}",
             )
 
     def restore_priority(self, pid: int) -> OptimizationResult:
-        """Restore the original priority for *pid*."""
         if pid not in self._original_priorities:
             return OptimizationResult(
                 success=True,
@@ -121,7 +103,6 @@ class ProcessService:
             )
 
         original = self._original_priorities[pid]
-
         try:
             proc = psutil.Process(pid)
             proc.nice(original)
@@ -140,13 +121,12 @@ class ProcessService:
                 original_value=psutil.HIGH_PRIORITY_CLASS,
                 new_value=original,
             )
-
         except psutil.NoSuchProcess:
             del self._original_priorities[pid]
             return OptimizationResult(
                 success=True,
                 action="priority_restore",
-                message=f"Process PID {pid} already closed — no restore needed",
+                message=f"Process PID {pid} already closed - no restore needed",
             )
         except psutil.AccessDenied:
             return OptimizationResult(
@@ -154,20 +134,22 @@ class ProcessService:
                 action="priority_restore",
                 message=f"Access denied restoring priority for PID {pid}",
             )
-        except Exception as e:
-            self._logger.error(f"Unexpected restore error for PID {pid}: {e}")
+        except Exception as exc:
+            self._logger.error(f"Unexpected restore error for PID {pid}: {exc}")
             return OptimizationResult(
                 success=False,
                 action="priority_restore",
-                message=f"Failed to restore priority for PID {pid}: {e}",
+                message=f"Failed to restore priority for PID {pid}: {exc}",
             )
 
     def restore_all_priorities(self) -> list[OptimizationResult]:
-        """Restore all previously modified process priorities."""
         results: list[OptimizationResult] = []
         pids = list(self._original_priorities.keys())
-
         for pid in pids:
             results.append(self.restore_priority(pid))
-
         return results
+
+    def restore_snapshot(self, priorities: dict[int, int]) -> list[OptimizationResult]:
+        """Restaura prioridades a partir de snapshot persistido."""
+        self._original_priorities.update(priorities)
+        return self.restore_all_priorities()

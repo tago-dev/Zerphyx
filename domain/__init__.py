@@ -1,0 +1,1 @@
+"""Pacote principal de dominio."""

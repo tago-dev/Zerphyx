@@ -1,0 +1,15 @@
+"""Adapters concretos para Windows."""
+
+from .admin_adapter import AdminAdapter
+from .power_adapter import PowerAdapter
+from .process_adapter import ProcessAdapter
+from .registry_adapter import RegistryAdapter
+from .service_adapter import ServiceAdapter
+
+__all__ = [
+    "AdminAdapter",
+    "PowerAdapter",
+    "ProcessAdapter",
+    "RegistryAdapter",
+    "ServiceAdapter",
+]

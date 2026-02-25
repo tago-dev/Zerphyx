@@ -1,27 +1,19 @@
-"""Administrator privilege management.
-
-Zerphyx requires elevated privileges to modify power plans,
-process priorities, and other system-level settings.
-"""
+"""Adapter Windows para privilegios de administrador."""
 
 import ctypes
 import sys
 
-from utils.config import OptimizationResult
-from utils.logger import get_logger
+from infrastructure.logging_and_config import get_logger
+from infrastructure.logging_and_config.settings import OptimizationResult
 
 
-class AdminService:
-    """Verifies and requests administrator privileges."""
+class AdminAdapter:
+    """Implementa verificacao e elevacao de privilegios no Windows."""
 
     def __init__(self) -> None:
         self._logger = get_logger()
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
     def is_admin(self) -> bool:
-        """Return ``True`` if running with administrator privileges."""
         try:
             return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined]
         except (AttributeError, OSError):
@@ -29,7 +21,6 @@ class AdminService:
             return False
 
     def check_admin(self) -> OptimizationResult:
-        """Verify admin privileges and return a structured result."""
         if self.is_admin():
             self._logger.info("Admin privileges confirmed")
             return OptimizationResult(
@@ -46,7 +37,6 @@ class AdminService:
         )
 
     def request_elevation(self) -> None:
-        """Restart the application requesting UAC elevation."""
         if self.is_admin():
             return
 
@@ -58,8 +48,8 @@ class AdminService:
                 sys.executable,
                 " ".join(sys.argv),
                 None,
-                1,  # SW_SHOWNORMAL
+                1,
             )
             sys.exit(0)
-        except Exception as e:
-            self._logger.error(f"Failed to request elevation: {e}")
+        except Exception as exc:
+            self._logger.error(f"Failed to request elevation: {exc}")
