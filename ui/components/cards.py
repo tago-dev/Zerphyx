@@ -8,18 +8,32 @@ from ui.themes.tokens import COLORS, RADIUS, SPACING
 class Card(QFrame):
     """Card com borda suave para agrupar conteudo."""
 
-    def __init__(self, *, object_name: str = "appCard") -> None:
+    def __init__(
+        self, *, object_name: str = "appCard", transparent: bool = False
+    ) -> None:
         super().__init__()
         self.setObjectName(object_name)
-        self.setStyleSheet(
-            f"""
-            QFrame#{object_name} {{
-                background-color: {COLORS["surface_card"]};
-                border: 1px solid {COLORS["border_soft"]};
-                border-radius: {RADIUS["lg"]}px;
-            }}
-            """
-        )
+
+        if transparent:
+            self.setStyleSheet(
+                f"""
+                QFrame#{object_name} {{
+                    background-color: transparent;
+                    border: none;
+                }}
+                """
+            )
+        else:
+            self.setStyleSheet(
+                f"""
+                QFrame#{object_name} {{
+                    background-color: {COLORS["surface_card"]};
+                    border: 1px solid {COLORS["border_soft"]};
+                    border-radius: {RADIUS["lg"]}px;
+                }}
+                """
+            )
+
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(
             SPACING["md"], SPACING["md"], SPACING["md"], SPACING["md"]

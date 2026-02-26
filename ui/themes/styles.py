@@ -17,33 +17,22 @@ def get_base_stylesheet() -> str:
     #rootContainer {{
         background-color: transparent;
     }}
-    #headerCard {{
+    #brandImage, #sloganImage {{
         background-color: transparent;
         border: none;
-        border-radius: {RADIUS["xl"]}px;
-    }}
-    #title {{
-        font-size: {TYPOGRAPHY["size_xl"]};
-        font-weight: 700;
-        color: {COLORS["accent_primary"]};
-        letter-spacing: 3px;
-    }}
-    #version {{
-        font-size: {TYPOGRAPHY["size_xs"]};
-        color: {COLORS["accent_primary"]};
-        letter-spacing: 1px;
-        font-weight: 700;
     }}
     #slogan {{
         font-size: {TYPOGRAPHY["size_sm"]};
         color: {COLORS["accent_primary"]};
         letter-spacing: 1px;
+        background-color: transparent;
     }}
     #gameLabel {{
         font-size: {TYPOGRAPHY["size_sm"]};
         color: {COLORS["text_muted"]};
         padding: {SPACING["xs"]}px;
         min-height: 18px;
+        background-color: transparent;
     }}
     #logTitle {{
         font-size: {TYPOGRAPHY["size_lg"]};
@@ -51,12 +40,14 @@ def get_base_stylesheet() -> str:
         color: {COLORS["accent_primary"]};
         letter-spacing: 0px;
         padding-left: 0px;
+        background-color: transparent;
     }}
     #footer {{
         font-size: {TYPOGRAPHY["size_xs"]};
         color: {COLORS["accent_primary"]};
         letter-spacing: 1px;
         font-weight: 700;
+        background-color: transparent;
     }}
     QScrollBar:vertical {{
         width: {SPACING["sm"]}px;
