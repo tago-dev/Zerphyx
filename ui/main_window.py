@@ -1,5 +1,739 @@
 """Janela principal do Zerphyx."""
 
+from pathlib import Path
+from typing import List, Optional
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
+
+from application.controllers import OptimizationController
+from infrastructure.logging_and_config.settings import (
+    APP_NAME,
+    APP_TAGLINE,
+    APP_VERSION,
+    OptimizationResult,
+)
+from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
+from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
+
+
+class _OptimizationWorker(QThread):
+    """Executa ativacao/desativacao fora da thread principal."""
+
+    results_ready = pyqtSignal(list)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(self, controller: OptimizationController, *, activate: bool) -> None:
+        super().__init__()
+        self._controller = controller
+        self._activate = activate
+
+    def run(self) -> None:
+        try:
+            if self._activate:
+                results = self._controller.activate_competitive_mode()
+            else:
+                results = self._controller.deactivate_competitive_mode()
+            self.results_ready.emit(results)
+        except Exception as exc:  # pragma: no cover
+            self.error_occurred.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    """Janela principal da aplicacao."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._controller = OptimizationController()
+        self._worker: Optional[_OptimizationWorker] = None
+        self._last_toggle_activate: Optional[bool] = None
+
+        self._setup_window()
+        self._build_ui()
+        self.setStyleSheet(get_base_stylesheet())
+        self._check_environment()
+
+    def _setup_window(self) -> None:
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setMinimumSize(SIZES["window_min_width"], SIZES["window_min_height"])
+        self.resize(SIZES["window_default_width"], SIZES["window_default_height"])
+
+        icon_path = self._asset_path("logo_zerphyx.svg")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("rootContainer")
+        self.setCentralWidget(central)
+
+        root = QVBoxLayout(central)
+        root.setContentsMargins(
+            SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"]
+        )
+        root.setSpacing(SPACING["lg"])
+
+        header_card = Card(object_name="headerCard")
+        header_layout = header_card.content_layout
+        header_layout.setSpacing(SPACING["sm"])
+
+        self._logo = QLabel()
+        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._load_brand_image(
+            self._logo, "logo_zerphyx.svg", max_width=SIZES["logo_max_width"]
+        )
+        header_layout.addWidget(self._logo)
+
+        self._title = QLabel(APP_NAME.upper())
+        self._title.setObjectName("title")
+        self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._title)
+
+        self._version = QLabel(f"v{APP_VERSION} - ALPHA TEST")
+        self._version.setObjectName("version")
+        self._version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._version)
+
+        self._slogan = QLabel(APP_TAGLINE.upper())
+        self._slogan.setObjectName("slogan")
+        self._slogan.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self._load_brand_image(
+            self._slogan, "slogan.svg", max_width=SIZES["slogan_max_width"]
+        ):
+            self._slogan.setObjectName("sloganImage")
+        header_layout.addWidget(self._slogan)
+
+        root.addWidget(header_card)
+
+        self._status_label = StatusBadge("INITIALIZING...")
+        root.addWidget(self._status_label)
+
+        self._toggle_btn = PrimaryButton("ACTIVATE COMPETITIVE MODE")
+        self._toggle_btn.setMinimumHeight(SIZES["cta_height"])
+        self._toggle_btn.clicked.connect(self._on_toggle_competitive)
+        root.addWidget(self._toggle_btn)
+
+        self._game_label = QLabel("No game detected")
+        self._game_label.setObjectName("gameLabel")
+        self._game_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self._game_label)
+
+        log_title = QLabel("ACTIVITY LOGS")
+        log_title.setObjectName("logTitle")
+        root.addWidget(log_title)
+
+        self._log_area = LogViewer()
+        self._log_area.setMinimumHeight(SIZES["log_min_height"])
+        root.addWidget(self._log_area)
+
+        footer = QLabel(APP_TAGLINE)
+        footer.setObjectName("footer")
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(footer)
+
+    def _asset_path(self, filename: str) -> Path:
+        return Path(__file__).resolve().parent.parent / "assets" / "imagens" / filename
+
+    def _load_brand_image(self, label: QLabel, filename: str, *, max_width: int) -> bool:
+        image_path = self._asset_path(filename)
+        if not image_path.exists():
+            return False
+        pixmap = QPixmap(str(image_path))
+        if pixmap.isNull():
+            return False
+        label.setPixmap(
+            pixmap.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
+        )
+        return True
+
+    def _check_environment(self) -> None:
+        result = self._controller.validate_environment()
+        if not result.success:
+            self._set_status(f"WARNING: {result.message}", warning=True)
+            self._toggle_btn.setEnabled(False)
+            self._log(f"WARNING: {result.message}")
+            return
+
+        self._set_status("READY")
+        self._log("Environment validated. Ready to optimize.")
+        self._refresh_game_detection()
+
+    def _refresh_game_detection(self) -> None:
+        result = self._controller.detect_game()
+        if result.new_value:
+            self._game_label.setText(f"Detected: {result.new_value}")
+            self._game_label.setStyleSheet(f"color: {COLORS['state_info']};")
+        else:
+            self._game_label.setText("No game detected")
+            self._game_label.setStyleSheet(f"color: {COLORS['text_muted']};")
+
+    @pyqtSlot()
+    def _on_toggle_competitive(self) -> None:
+        activate = not self._controller.is_competitive_mode
+        self._last_toggle_activate = activate
+
+        self._toggle_btn.setEnabled(False)
+        self._set_status("ACTIVATING..." if activate else "DEACTIVATING...", info=True)
+
+        self._worker = _OptimizationWorker(self._controller, activate=activate)
+        self._worker.results_ready.connect(self._on_results)
+        self._worker.error_occurred.connect(self._on_error)
+        self._worker.start()
+
+    @pyqtSlot(list)
+    def _on_results(self, results: List[OptimizationResult]) -> None:
+        restore_summary = None
+        for result in results:
+            if result.action == "competitive_mode_restore_summary":
+                restore_summary = result
+                continue
+            icon = "+" if result.success else "x"
+            self._log(f"  [{icon}] {result.message}")
+
+        if restore_summary is not None:
+            icon = "+" if restore_summary.success else "!"
+            self._log(f"  [{icon}] {restore_summary.message}")
+
+        is_active = self._controller.is_competitive_mode
+        self._toggle_btn.set_active_mode(is_active)
+
+        if is_active:
+            self._toggle_btn.setText("DEACTIVATE COMPETITIVE MODE")
+            self._set_status("COMPETITIVE MODE ACTIVE", active=True)
+        else:
+            self._toggle_btn.setText("ACTIVATE COMPETITIVE MODE")
+            self._set_status("READY")
+
+        self._toggle_btn.setEnabled(True)
+        self._refresh_game_detection()
+
+    @pyqtSlot(str)
+    def _on_error(self, error: str) -> None:
+        self._log(f"  [x] Error: {error}")
+        self._set_status("ERROR OCCURRED", warning=True)
+        self._toggle_btn.setEnabled(True)
+
+    def _log(self, message: str) -> None:
+        self._log_area.append_entry(message)
+
+    def _set_status(
+        self,
+        text: str,
+        *,
+        active: bool = False,
+        warning: bool = False,
+        info: bool = False,
+    ) -> None:
+        self._status_label.setText(text)
+        if active:
+            self._status_label.set_state("success")
+        elif warning:
+            self._status_label.set_state("warning")
+        elif info:
+            self._status_label.set_state("info")
+        else:
+            self._status_label.set_state("default")
+"""Janela principal do Zerphyx."""
+
+from pathlib import Path
+from typing import List, Optional
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
+
+from application.controllers import OptimizationController
+from infrastructure.logging_and_config.settings import (
+    APP_NAME,
+    APP_TAGLINE,
+    APP_VERSION,
+    OptimizationResult,
+)
+from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
+from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
+
+
+class _OptimizationWorker(QThread):
+    """Executa ativacao/desativacao fora da thread principal."""
+
+    results_ready = pyqtSignal(list)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(self, controller: OptimizationController, *, activate: bool) -> None:
+        super().__init__()
+        self._controller = controller
+        self._activate = activate
+
+    def run(self) -> None:
+        try:
+            if self._activate:
+                results = self._controller.activate_competitive_mode()
+            else:
+                results = self._controller.deactivate_competitive_mode()
+            self.results_ready.emit(results)
+        except Exception as exc:  # pragma: no cover - protecao de thread UI
+            self.error_occurred.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    """Janela principal da aplicacao."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._controller = OptimizationController()
+        self._worker: Optional[_OptimizationWorker] = None
+        self._last_toggle_activate: Optional[bool] = None
+
+        self._setup_window()
+        self._build_ui()
+        self.setStyleSheet(get_base_stylesheet())
+        self._check_environment()
+
+    def _setup_window(self) -> None:
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setMinimumSize(SIZES["window_min_width"], SIZES["window_min_height"])
+        self.resize(SIZES["window_default_width"], SIZES["window_default_height"])
+
+        icon_path = self._asset_path("logo_zerphyx.svg")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("rootContainer")
+        self.setCentralWidget(central)
+
+        root = QVBoxLayout(central)
+        root.setContentsMargins(
+            SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"]
+        )
+        root.setSpacing(SPACING["lg"])
+
+        header_card = Card(object_name="headerCard")
+        header_layout = header_card.content_layout
+        header_layout.setSpacing(SPACING["sm"])
+
+        self._logo = QLabel()
+        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._load_brand_image(
+            self._logo, "logo_zerphyx.svg", max_width=SIZES["logo_max_width"]
+        )
+        header_layout.addWidget(self._logo)
+
+        self._title = QLabel(APP_NAME.upper())
+        self._title.setObjectName("title")
+        self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._title)
+
+        self._version = QLabel(f"v{APP_VERSION} - ALPHA TEST")
+        self._version.setObjectName("version")
+        self._version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._version)
+
+        self._slogan = QLabel(APP_TAGLINE.upper())
+        self._slogan.setObjectName("slogan")
+        self._slogan.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self._load_brand_image(
+            self._slogan, "slogan.svg", max_width=SIZES["slogan_max_width"]
+        ):
+            self._slogan.setObjectName("sloganImage")
+        header_layout.addWidget(self._slogan)
+
+        root.addWidget(header_card)
+
+        self._status_label = StatusBadge("INITIALIZING...")
+        root.addWidget(self._status_label)
+
+        self._toggle_btn = PrimaryButton("ACTIVATE COMPETITIVE MODE")
+        self._toggle_btn.setMinimumHeight(SIZES["cta_height"])
+        self._toggle_btn.clicked.connect(self._on_toggle_competitive)
+        root.addWidget(self._toggle_btn)
+
+        self._game_label = QLabel("No game detected")
+        self._game_label.setObjectName("gameLabel")
+        self._game_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self._game_label)
+
+        log_title = QLabel("ACTIVITY LOGS")
+        log_title.setObjectName("logTitle")
+        root.addWidget(log_title)
+
+        self._log_area = LogViewer()
+        self._log_area.setMinimumHeight(SIZES["log_min_height"])
+        root.addWidget(self._log_area)
+
+        footer = QLabel(APP_TAGLINE)
+        footer.setObjectName("footer")
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(footer)
+
+    def _asset_path(self, filename: str) -> Path:
+        return Path(__file__).resolve().parent.parent / "assets" / "imagens" / filename
+
+    def _load_brand_image(self, label: QLabel, filename: str, *, max_width: int) -> bool:
+        image_path = self._asset_path(filename)
+        if not image_path.exists():
+            return False
+        pixmap = QPixmap(str(image_path))
+        if pixmap.isNull():
+            return False
+        label.setPixmap(
+            pixmap.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
+        )
+        return True
+
+    def _check_environment(self) -> None:
+        result = self._controller.validate_environment()
+        if not result.success:
+            self._set_status(f"WARNING: {result.message}", warning=True)
+            self._toggle_btn.setEnabled(False)
+            self._log(f"WARNING: {result.message}")
+            return
+
+        self._set_status("READY")
+        self._log("Environment validated. Ready to optimize.")
+        self._refresh_game_detection()
+
+    def _refresh_game_detection(self) -> None:
+        result = self._controller.detect_game()
+        if result.new_value:
+            self._game_label.setText(f"Detected: {result.new_value}")
+            self._game_label.setStyleSheet(f"color: {COLORS['state_info']};")
+        else:
+            self._game_label.setText("No game detected")
+            self._game_label.setStyleSheet(f"color: {COLORS['text_muted']};")
+
+    @pyqtSlot()
+    def _on_toggle_competitive(self) -> None:
+        activate = not self._controller.is_competitive_mode
+        self._last_toggle_activate = activate
+
+        self._toggle_btn.setEnabled(False)
+        self._set_status("ACTIVATING..." if activate else "DEACTIVATING...", info=True)
+
+        self._worker = _OptimizationWorker(self._controller, activate=activate)
+        self._worker.results_ready.connect(self._on_results)
+        self._worker.error_occurred.connect(self._on_error)
+        self._worker.start()
+
+    @pyqtSlot(list)
+    def _on_results(self, results: List[OptimizationResult]) -> None:
+        restore_summary = None
+        for result in results:
+            if result.action == "competitive_mode_restore_summary":
+                restore_summary = result
+                continue
+            icon = "+" if result.success else "x"
+            self._log(f"  [{icon}] {result.message}")
+
+        if restore_summary is not None:
+            icon = "+" if restore_summary.success else "!"
+            self._log(f"  [{icon}] {restore_summary.message}")
+
+        is_active = self._controller.is_competitive_mode
+        self._toggle_btn.set_active_mode(is_active)
+
+        if is_active:
+            self._toggle_btn.setText("DEACTIVATE COMPETITIVE MODE")
+            self._set_status("COMPETITIVE MODE ACTIVE", active=True)
+        else:
+            self._toggle_btn.setText("ACTIVATE COMPETITIVE MODE")
+
+            if self._last_toggle_activate is False and restore_summary is not None:
+                if restore_summary.new_value == "partial":
+                    self._set_status("MODE OFF - RESTORE PARTIAL", warning=True)
+                elif restore_summary.new_value == "failed":
+                    self._set_status("MODE OFF - RESTORE FAILED", warning=True)
+                elif restore_summary.new_value == "noop":
+                    self._set_status("READY (NOTHING TO RESTORE)")
+                else:
+                    self._set_status("READY")
+            elif self._last_toggle_activate is True:
+                self._set_status("NO OPTIMIZATIONS APPLIED", warning=True)
+            else:
+                self._set_status("READY")
+
+        self._toggle_btn.setEnabled(True)
+        self._refresh_game_detection()
+
+    @pyqtSlot(str)
+    def _on_error(self, error: str) -> None:
+        self._log(f"  [x] Error: {error}")
+        self._set_status("ERROR OCCURRED", warning=True)
+        self._toggle_btn.setEnabled(True)
+
+    def _log(self, message: str) -> None:
+        self._log_area.append_entry(message)
+
+    def _set_status(
+        self,
+        text: str,
+        *,
+        active: bool = False,
+        warning: bool = False,
+        info: bool = False,
+    ) -> None:
+        self._status_label.setText(text)
+        if active:
+            self._status_label.set_state("success")
+        elif warning:
+            self._status_label.set_state("warning")
+        elif info:
+            self._status_label.set_state("info")
+        else:
+            self._status_label.set_state("default")
+"""Janela principal do Zerphyx."""
+
+from pathlib import Path
+from typing import List, Optional
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
+
+from application.controllers import OptimizationController
+from infrastructure.logging_and_config.settings import (
+    APP_NAME,
+    APP_TAGLINE,
+    APP_VERSION,
+    OptimizationResult,
+)
+from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
+from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
+
+
+class _OptimizationWorker(QThread):
+    """Executa ativacao/desativacao fora da thread principal."""
+
+    results_ready = pyqtSignal(list)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(self, controller: OptimizationController, *, activate: bool) -> None:
+        super().__init__()
+        self._controller = controller
+        self._activate = activate
+
+    def run(self) -> None:
+        try:
+            if self._activate:
+                results = self._controller.activate_competitive_mode()
+            else:
+                results = self._controller.deactivate_competitive_mode()
+            self.results_ready.emit(results)
+        except Exception as exc:  # pragma: no cover - protecao de thread UI
+            self.error_occurred.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    """Janela principal da aplicacao."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._controller = OptimizationController()
+        self._worker: Optional[_OptimizationWorker] = None
+        self._last_toggle_activate: Optional[bool] = None
+
+        self._setup_window()
+        self._build_ui()
+        self.setStyleSheet(get_base_stylesheet())
+        self._check_environment()
+
+    def _setup_window(self) -> None:
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setMinimumSize(SIZES["window_min_width"], SIZES["window_min_height"])
+        self.resize(SIZES["window_default_width"], SIZES["window_default_height"])
+
+        icon_path = self._asset_path("logo_zerphyx.svg")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("rootContainer")
+        self.setCentralWidget(central)
+
+        root = QVBoxLayout(central)
+        root.setContentsMargins(
+            SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"]
+        )
+        root.setSpacing(SPACING["lg"])
+
+        header_card = Card(object_name="headerCard")
+        header_layout = header_card.content_layout
+        header_layout.setSpacing(SPACING["sm"])
+
+        self._logo = QLabel()
+        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._load_brand_image(
+            self._logo, "logo_zerphyx.svg", max_width=SIZES["logo_max_width"]
+        )
+        header_layout.addWidget(self._logo)
+
+        self._title = QLabel(APP_NAME.upper())
+        self._title.setObjectName("title")
+        self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._title)
+
+        self._version = QLabel(f"v{APP_VERSION} - ALPHA TEST")
+        self._version.setObjectName("version")
+        self._version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self._version)
+
+        self._slogan = QLabel(APP_TAGLINE.upper())
+        self._slogan.setObjectName("slogan")
+        self._slogan.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self._load_brand_image(
+            self._slogan, "slogan.svg", max_width=SIZES["slogan_max_width"]
+        ):
+            self._slogan.setObjectName("sloganImage")
+        header_layout.addWidget(self._slogan)
+
+        root.addWidget(header_card)
+
+        self._status_label = StatusBadge("INITIALIZING...")
+        root.addWidget(self._status_label)
+
+        self._toggle_btn = PrimaryButton("ACTIVATE COMPETITIVE MODE")
+        self._toggle_btn.setMinimumHeight(SIZES["cta_height"])
+        self._toggle_btn.clicked.connect(self._on_toggle_competitive)
+        root.addWidget(self._toggle_btn)
+
+        self._game_label = QLabel("No game detected")
+        self._game_label.setObjectName("gameLabel")
+        self._game_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self._game_label)
+
+        log_title = QLabel("ACTIVITY LOGS")
+        log_title.setObjectName("logTitle")
+        root.addWidget(log_title)
+
+        self._log_area = LogViewer()
+        self._log_area.setMinimumHeight(SIZES["log_min_height"])
+        root.addWidget(self._log_area)
+
+        footer = QLabel(APP_TAGLINE)
+        footer.setObjectName("footer")
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(footer)
+
+    def _asset_path(self, filename: str) -> Path:
+        return Path(__file__).resolve().parent.parent / "assets" / "imagens" / filename
+
+    def _load_brand_image(self, label: QLabel, filename: str, *, max_width: int) -> bool:
+        image_path = self._asset_path(filename)
+        if not image_path.exists():
+            return False
+        pixmap = QPixmap(str(image_path))
+        if pixmap.isNull():
+            return False
+        label.setPixmap(
+            pixmap.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
+        )
+        return True
+
+    def _check_environment(self) -> None:
+        result = self._controller.validate_environment()
+        if not result.success:
+            self._set_status(f"WARNING: {result.message}", warning=True)
+            self._toggle_btn.setEnabled(False)
+            self._log(f"WARNING: {result.message}")
+            return
+
+        self._set_status("READY")
+        self._log("Environment validated. Ready to optimize.")
+        self._refresh_game_detection()
+
+    def _refresh_game_detection(self) -> None:
+        result = self._controller.detect_game()
+        if result.new_value:
+            self._game_label.setText(f"Detected: {result.new_value}")
+            self._game_label.setStyleSheet(f"color: {COLORS['state_info']};")
+        else:
+            self._game_label.setText("No game detected")
+            self._game_label.setStyleSheet(f"color: {COLORS['text_muted']};")
+
+    @pyqtSlot()
+    def _on_toggle_competitive(self) -> None:
+        activate = not self._controller.is_competitive_mode
+        self._last_toggle_activate = activate
+
+        self._toggle_btn.setEnabled(False)
+        self._set_status("ACTIVATING..." if activate else "DEACTIVATING...", info=True)
+
+        self._worker = _OptimizationWorker(self._controller, activate=activate)
+        self._worker.results_ready.connect(self._on_results)
+        self._worker.error_occurred.connect(self._on_error)
+        self._worker.start()
+
+    @pyqtSlot(list)
+    def _on_results(self, results: List[OptimizationResult]) -> None:
+        restore_summary = None
+        for result in results:
+            if result.action == "competitive_mode_restore_summary":
+                restore_summary = result
+                continue
+            icon = "+" if result.success else "x"
+            self._log(f"  [{icon}] {result.message}")
+
+        if restore_summary is not None:
+            icon = "+" if restore_summary.success else "!"
+            self._log(f"  [{icon}] {restore_summary.message}")
+
+        is_active = self._controller.is_competitive_mode
+        self._toggle_btn.set_active_mode(is_active)
+
+        if is_active:
+            self._toggle_btn.setText("DEACTIVATE COMPETITIVE MODE")
+            self._set_status("COMPETITIVE MODE ACTIVE", active=True)
+        else:
+            self._toggle_btn.setText("ACTIVATE COMPETITIVE MODE")
+
+            if self._last_toggle_activate is False and restore_summary is not None:
+                if restore_summary.new_value == "partial":
+                    self._set_status("MODE OFF - RESTORE PARTIAL", warning=True)
+                elif restore_summary.new_value == "failed":
+                    self._set_status("MODE OFF - RESTORE FAILED", warning=True)
+                elif restore_summary.new_value == "noop":
+                    self._set_status("READY (NOTHING TO RESTORE)")
+                else:
+                    self._set_status("READY")
+            elif self._last_toggle_activate is True:
+                self._set_status("NO OPTIMIZATIONS APPLIED", warning=True)
+            else:
+                self._set_status("READY")
+
+        self._toggle_btn.setEnabled(True)
+        self._refresh_game_detection()
+
+    @pyqtSlot(str)
+    def _on_error(self, error: str) -> None:
+        self._log(f"  [x] Error: {error}")
+        self._set_status("ERROR OCCURRED", warning=True)
+        self._toggle_btn.setEnabled(True)
+
+    def _log(self, message: str) -> None:
+        self._log_area.append_entry(message)
+
+    def _set_status(
+        self,
+        text: str,
+        *,
+        active: bool = False,
+        warning: bool = False,
+        info: bool = False,
+    ) -> None:
+        self._status_label.setText(text)
+        if active:
+            self._status_label.set_state("success")
+        elif warning:
+            self._status_label.set_state("warning")
+        elif info:
+            self._status_label.set_state("info")
+        else:
+            self._status_label.set_state("default")
+"""Janela principal do Zerphyx."""
+
 from typing import List, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
@@ -43,92 +777,6 @@ class _OptimizationWorker(QThread):
             self.error_occurred.emit(str(exc))
 
 
-DARK_STYLESHEET = """
-    QMainWindow {
-        background-color: #0a0a0a;
-    }
-    QWidget {
-        background-color: #0a0a0a;
-        color: #e0e0e0;
-        font-family: 'Segoe UI', 'Inter', sans-serif;
-    }
-    #title {
-        font-size: 32px;
-        font-weight: 700;
-        color: #00e5ff;
-        letter-spacing: 6px;
-    }
-    #version {
-        font-size: 11px;
-        color: #444444;
-    }
-    #statusLabel {
-        font-size: 13px;
-        color: #777777;
-        padding: 10px;
-        border: 1px solid #1a1a1a;
-        border-radius: 6px;
-        background-color: #0f0f0f;
-    }
-    #competitiveBtn {
-        font-size: 15px;
-        font-weight: 700;
-        color: #0a0a0a;
-        background-color: #00e5ff;
-        border: none;
-        border-radius: 8px;
-        letter-spacing: 2px;
-        padding: 0 20px;
-    }
-    #competitiveBtn:hover {
-        background-color: #00b8d4;
-    }
-    #competitiveBtn:pressed {
-        background-color: #0097a7;
-    }
-    #competitiveBtn:disabled {
-        background-color: #1a1a1a;
-        color: #444444;
-    }
-    #gameLabel {
-        font-size: 12px;
-        color: #555555;
-        padding: 4px;
-    }
-    #logTitle {
-        font-size: 11px;
-        font-weight: 600;
-        color: #444444;
-        letter-spacing: 1px;
-    }
-    #logArea {
-        font-size: 11px;
-        font-family: 'Cascadia Code', 'Consolas', monospace;
-        color: #999999;
-        background-color: #0f0f0f;
-        border: 1px solid #1a1a1a;
-        border-radius: 6px;
-        padding: 10px;
-    }
-    #footer {
-        font-size: 11px;
-        color: #2a2a2a;
-        font-style: italic;
-    }
-"""
-
-_STATUS_ACTIVE = "color: #00e5ff; border-color: #00e5ff;"
-_STATUS_WARNING = "color: #ff9800; border-color: #ff9800;"
-_STATUS_DEFAULT = "color: #777777; border-color: #1a1a1a;"
-
-_BTN_ACTIVE = (
-    "background-color: #ff1744; color: #ffffff; border: none; "
-    "border-radius: 8px; font-size: 15px; font-weight: 700; "
-    "letter-spacing: 2px; padding: 0 20px;"
-)
-_BTN_DEFAULT = ""
-
-
 class MainWindow(QMainWindow):
     """Janela principal da aplicacao."""
 
@@ -136,70 +784,99 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._controller = OptimizationController()
         self._worker: Optional[_OptimizationWorker] = None
-        self._is_active = False
         self._last_toggle_activate: Optional[bool] = None
 
         self._setup_window()
         self._build_ui()
-        self.setStyleSheet(DARK_STYLESHEET)
+        self.setStyleSheet(get_base_stylesheet())
         self._check_environment()
 
     def _setup_window(self) -> None:
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
-        self.setMinimumSize(620, 520)
-        self.setFixedSize(620, 520)
+        self.setMinimumSize(SIZES["window_min_width"], SIZES["window_min_height"])
+        self.resize(SIZES["window_default_width"], SIZES["window_default_height"])
+
+        icon_path = self._asset_path("logo_zerphyx.svg")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
 
     def _build_ui(self) -> None:
         central = QWidget()
+        central.setObjectName("rootContainer")
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
-        root.setContentsMargins(32, 28, 32, 24)
-        root.setSpacing(14)
+        root.setContentsMargins(
+            SPACING["xl"], SPACING["lg"], SPACING["xl"], SPACING["md"]
+        )
+        root.setSpacing(SPACING["md"])
 
-        self._title = QLabel(APP_NAME.upper())
-        self._title.setObjectName("title")
-        self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self._title)
+        header_card = Card(object_name="headerCard")
+        header_layout = header_card.content_layout
+        header_layout.setSpacing(SPACING["xs"])
 
-        self._version = QLabel(f"v{APP_VERSION}")
-        self._version.setObjectName("version")
-        self._version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self._version)
+        self._logo = QLabel()
+        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._load_brand_image(
+            self._logo, "logo_zerphyx.svg", max_width=SIZES["logo_max_width"]
+        )
+        header_layout.addWidget(self._logo)
 
-        root.addSpacing(6)
+        self._slogan = QLabel(APP_TAGLINE.upper())
+        self._slogan.setObjectName("slogan")
+        self._slogan.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self._load_brand_image(
+            self._slogan, "slogan.svg", max_width=SIZES["slogan_max_width"]
+        ):
+            self._slogan.setObjectName("sloganImage")
+        header_layout.addWidget(self._slogan)
 
-        self._status_label = QLabel("Initializing...")
-        self._status_label.setObjectName("statusLabel")
-        self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(header_card)
+        root.addSpacing(SPACING["sm"])
+
+        self._status_label = StatusBadge("INITIALIZING...")
         root.addWidget(self._status_label)
 
-        self._toggle_btn = QPushButton("ACTIVATE COMPETITIVE MODE")
-        self._toggle_btn.setObjectName("competitiveBtn")
-        self._toggle_btn.setFixedHeight(58)
-        self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._toggle_btn = PrimaryButton("ACTIVATE COMPETITIVE MODE")
+        self._toggle_btn.setMinimumHeight(SIZES["cta_height"])
         self._toggle_btn.clicked.connect(self._on_toggle_competitive)
         root.addWidget(self._toggle_btn)
 
         self._game_label = QLabel("No game detected")
         self._game_label.setObjectName("gameLabel")
         self._game_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._game_label.setVisible(False)
         root.addWidget(self._game_label)
 
-        log_title = QLabel("ACTIVITY LOG")
+        log_title = QLabel("Activity Logs:")
         log_title.setObjectName("logTitle")
         root.addWidget(log_title)
 
-        self._log_area = QTextEdit()
-        self._log_area.setObjectName("logArea")
-        self._log_area.setReadOnly(True)
-        self._log_area.setMaximumHeight(170)
+        self._log_area = LogViewer()
+        self._log_area.setMinimumHeight(SIZES["log_min_height"])
         root.addWidget(self._log_area)
 
-        footer = QLabel(APP_TAGLINE)
+        root.addStretch(1)
+
+        footer = QLabel(f"v{APP_VERSION} - ALPHA TEST")
         footer.setObjectName("footer")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(footer)
+
+    def _asset_path(self, filename: str) -> Path:
+        return Path(__file__).resolve().parent.parent / "assets" / "imagens" / filename
+
+    def _load_brand_image(self, label: QLabel, filename: str, *, max_width: int) -> bool:
+        image_path = self._asset_path(filename)
+        if not image_path.exists():
+            return False
+        pixmap = QPixmap(str(image_path))
+        if pixmap.isNull():
+            return False
+        label.setPixmap(
+            pixmap.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
+        )
+        return True
 
     def _check_environment(self) -> None:
         result = self._controller.validate_environment()
@@ -209,7 +886,7 @@ class MainWindow(QMainWindow):
             self._log(f"WARNING: {result.message}")
             return
 
-        self._set_status("Ready")
+        self._set_status("READY")
         self._log("Environment validated. Ready to optimize.")
         self._refresh_game_detection()
 
@@ -217,10 +894,11 @@ class MainWindow(QMainWindow):
         result = self._controller.detect_game()
         if result.new_value:
             self._game_label.setText(f"Detected: {result.new_value}")
-            self._game_label.setStyleSheet("color: #00e5ff;")
+            self._game_label.setStyleSheet(f"color: {COLORS['state_info']};")
+            self._game_label.setVisible(True)
         else:
-            self._game_label.setText("No game detected")
-            self._game_label.setStyleSheet("color: #555555;")
+            self._game_label.clear()
+            self._game_label.setVisible(False)
 
     @pyqtSlot()
     def _on_toggle_competitive(self) -> None:
@@ -228,7 +906,7 @@ class MainWindow(QMainWindow):
         self._last_toggle_activate = activate
 
         self._toggle_btn.setEnabled(False)
-        self._set_status("Activating..." if activate else "Deactivating...")
+        self._set_status("ACTIVATING..." if activate else "DEACTIVATING...", info=True)
 
         self._worker = _OptimizationWorker(self._controller, activate=activate)
         self._worker.results_ready.connect(self._on_results)
@@ -249,15 +927,14 @@ class MainWindow(QMainWindow):
             icon = "+" if restore_summary.success else "!"
             self._log(f"  [{icon}] {restore_summary.message}")
 
-        self._is_active = self._controller.is_competitive_mode
+        is_active = self._controller.is_competitive_mode
+        self._toggle_btn.set_active_mode(is_active)
 
-        if self._is_active:
+        if is_active:
             self._toggle_btn.setText("DEACTIVATE COMPETITIVE MODE")
-            self._toggle_btn.setStyleSheet(_BTN_ACTIVE)
             self._set_status("COMPETITIVE MODE ACTIVE", active=True)
         else:
             self._toggle_btn.setText("ACTIVATE COMPETITIVE MODE")
-            self._toggle_btn.setStyleSheet(_BTN_DEFAULT)
 
             if self._last_toggle_activate is False and restore_summary is not None:
                 if restore_summary.new_value == "partial":
@@ -265,13 +942,13 @@ class MainWindow(QMainWindow):
                 elif restore_summary.new_value == "failed":
                     self._set_status("MODE OFF - RESTORE FAILED", warning=True)
                 elif restore_summary.new_value == "noop":
-                    self._set_status("Ready (nothing to restore)")
+                    self._set_status("READY (NOTHING TO RESTORE)")
                 else:
-                    self._set_status("Ready")
+                    self._set_status("READY")
             elif self._last_toggle_activate is True:
-                self._set_status("No optimizations applied", warning=True)
+                self._set_status("NO OPTIMIZATIONS APPLIED", warning=True)
             else:
-                self._set_status("Ready")
+                self._set_status("READY")
 
         self._toggle_btn.setEnabled(True)
         self._refresh_game_detection()
@@ -279,11 +956,11 @@ class MainWindow(QMainWindow):
     @pyqtSlot(str)
     def _on_error(self, error: str) -> None:
         self._log(f"  [x] Error: {error}")
-        self._set_status("Error occurred")
+        self._set_status("ERROR OCCURRED", warning=True)
         self._toggle_btn.setEnabled(True)
 
     def _log(self, message: str) -> None:
-        self._log_area.append(message)
+        self._log_area.append_entry(message)
 
     def _set_status(
         self,
@@ -291,14 +968,14 @@ class MainWindow(QMainWindow):
         *,
         active: bool = False,
         warning: bool = False,
+        info: bool = False,
     ) -> None:
         self._status_label.setText(text)
         if active:
-            style = _STATUS_ACTIVE
+            self._status_label.set_state("success")
         elif warning:
-            style = _STATUS_WARNING
+            self._status_label.set_state("warning")
+        elif info:
+            self._status_label.set_state("info")
         else:
-            style = _STATUS_DEFAULT
-        self._status_label.setStyleSheet(
-            f"#{self._status_label.objectName()} {{ {style} }}"
-        )
+            self._status_label.set_state("default")
