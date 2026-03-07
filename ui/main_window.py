@@ -6,7 +6,15 @@ from typing import List, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from application.controllers import OptimizationController
 from infrastructure.logging_and_config.settings import (
@@ -16,6 +24,7 @@ from infrastructure.logging_and_config.settings import (
     OptimizationResult,
 )
 from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
+from ui.dashboard import DashboardWidget
 from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
 
 try:
@@ -71,12 +80,33 @@ class MainWindow(QMainWindow):
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
-    def _build_ui(self) -> None:
-        central = QWidget()
-        central.setObjectName("rootContainer")
-        self.setCentralWidget(central)
+    def _build_nav_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("navBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(SPACING["md"], 0, SPACING["md"], 0)
+        layout.setSpacing(0)
 
-        root = QVBoxLayout(central)
+        self._nav_home = QPushButton("HOME")
+        self._nav_home.setObjectName("navBtnActive")
+        self._nav_home.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._nav_home.clicked.connect(lambda: self._navigate(0))
+
+        self._nav_stats = QPushButton("STATS")
+        self._nav_stats.setObjectName("navBtn")
+        self._nav_stats.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._nav_stats.clicked.connect(lambda: self._navigate(1))
+
+        layout.addWidget(self._nav_home)
+        layout.addWidget(self._nav_stats)
+        layout.addStretch(1)
+        return bar
+
+    def _build_home_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName("rootContainer")
+
+        root = QVBoxLayout(page)
         root.setContentsMargins(
             SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"]
         )
@@ -133,6 +163,40 @@ class MainWindow(QMainWindow):
         footer.setObjectName("footer")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(footer)
+
+        return page
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        nav_bar = self._build_nav_bar()
+        outer.addWidget(nav_bar)
+
+        self._stack = QStackedWidget()
+        outer.addWidget(self._stack, stretch=1)
+
+        home_page = self._build_home_page()
+        self._stack.addWidget(home_page)
+
+        self._dashboard = DashboardWidget()
+        self._stack.addWidget(self._dashboard)
+
+    def _navigate(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        if index == 0:
+            self._nav_home.setObjectName("navBtnActive")
+            self._nav_stats.setObjectName("navBtn")
+        else:
+            self._nav_home.setObjectName("navBtn")
+            self._nav_stats.setObjectName("navBtnActive")
+            self._dashboard.refresh()
+        self._nav_home.setStyle(self._nav_home.style())
+        self._nav_stats.setStyle(self._nav_stats.style())
 
     def _asset_path(self, filename: str) -> Path:
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

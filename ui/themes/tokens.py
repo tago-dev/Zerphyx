@@ -58,7 +58,7 @@ SIZES: dict[str, int] = {
     "window_min_width": 420,
     "window_min_height": 700,
     "window_default_width": 430,
-    "window_default_height": 740,
+    "window_default_height": 820,
     "cta_height": 70,
     "logo_max_width": 156,
     "slogan_max_width": 220,

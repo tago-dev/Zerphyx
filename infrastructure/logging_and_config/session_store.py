@@ -38,6 +38,20 @@ class SessionStore:
             return None
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def load_all(self) -> list[dict[str, Any]]:
+        files = sorted(
+            self._state_dir.glob("session_*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        sessions: list[dict[str, Any]] = []
+        for file_path in files:
+            try:
+                sessions.append(json.loads(file_path.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+        return sessions
+
     def load_latest_active(self) -> dict[str, Any] | None:
         candidates = sorted(
             self._state_dir.glob("session_*.json"),
