@@ -1,5 +1,6 @@
 """Janela principal do Zerphyx."""
 
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -134,7 +135,8 @@ class MainWindow(QMainWindow):
         root.addWidget(footer)
 
     def _asset_path(self, filename: str) -> Path:
-        return Path(__file__).resolve().parent.parent / "assets" / "imagens" / filename
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        return base / "assets" / "imagens" / filename
 
     def _load_brand_image(
         self, label: QLabel, filename: str, *, max_width: int
