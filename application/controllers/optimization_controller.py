@@ -14,6 +14,7 @@ from infrastructure.adapters.windows import (
     ProcessAdapter,
     RegistryAdapter,
     ServiceAdapter,
+    TimerAdapter,
 )
 from infrastructure.logging_and_config.settings import OptimizationResult
 
@@ -28,6 +29,7 @@ class OptimizationController:
             process_service=ProcessAdapter(),
             registry_service=RegistryAdapter(),
             windows_service=ServiceAdapter(),
+            timer_service=TimerAdapter(),
         )
         self._optimizer = optimizer
         self._activate_use_case = ActivateCompetitiveModeUseCase(optimizer)

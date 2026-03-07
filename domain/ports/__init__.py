@@ -5,6 +5,7 @@ from .power_port import PowerPort
 from .process_port import ProcessPort
 from .registry_port import RegistryPort
 from .service_port import ServicePort
+from .timer_port import TimerPort
 
 __all__ = [
     "AdminPort",
@@ -12,4 +13,5 @@ __all__ = [
     "ProcessPort",
     "RegistryPort",
     "ServicePort",
+    "TimerPort",
 ]

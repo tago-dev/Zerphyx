@@ -5,6 +5,7 @@ from .power_adapter import PowerAdapter
 from .process_adapter import ProcessAdapter
 from .registry_adapter import RegistryAdapter
 from .service_adapter import ServiceAdapter
+from .timer_adapter import TimerAdapter
 
 __all__ = [
     "AdminAdapter",
@@ -12,4 +13,5 @@ __all__ = [
     "ProcessAdapter",
     "RegistryAdapter",
     "ServiceAdapter",
+    "TimerAdapter",
 ]

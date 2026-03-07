@@ -11,6 +11,17 @@ APP_TAGLINE = "Domine cada frame."
 GAME_PROCESSES: dict[str, str] = {
     "Counter-Strike 2": "cs2.exe",
     "Valorant": "VALORANT-Win64-Shipping.exe",
+    "Fortnite": "FortniteClient-Win64-Shipping.exe",
+    "Apex Legends": "r5apex.exe",
+    "League of Legends": "League of Legends.exe",
+    "Rainbow Six Siege": "RainbowSix.exe",
+    "Overwatch 2": "Overwatch.exe",
+    "Call of Duty: Warzone": "cod.exe",
+    "Rocket League": "RocketLeague.exe",
+    "PUBG": "TslGame.exe",
+    "Minecraft": "javaw.exe",
+    "Rust": "RustClient.exe",
+    "Escape from Tarkov": "EscapeFromTarkov.exe",
 }
 
 POWER_PLAN_HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
@@ -45,19 +56,57 @@ COMPETITIVE_TUNABLE_SERVICES: tuple[str, ...] = (
 
 # Tweaks documentados e reversiveis para perfil competitivo.
 # Formato: (hive, sub_key, value_name, value, value_type)
-REGISTRY_TWEAKS: tuple[tuple[str, str, str, int, str], ...] = (
+_MULTIMEDIA_PROFILE = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile"
+_GAMES_PROFILE = _MULTIMEDIA_PROFILE + r"\Tasks\Games"
+
+REGISTRY_TWEAKS: tuple[tuple[str, str, str, int | str, str], ...] = (
     (
         "HKEY_LOCAL_MACHINE",
-        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+        _MULTIMEDIA_PROFILE,
         "NetworkThrottlingIndex",
         0xFFFFFFFF,
         "REG_DWORD",
     ),
     (
         "HKEY_LOCAL_MACHINE",
-        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+        _MULTIMEDIA_PROFILE,
         "SystemResponsiveness",
         0,
+        "REG_DWORD",
+    ),
+    (
+        "HKEY_LOCAL_MACHINE",
+        _GAMES_PROFILE,
+        "GPU Priority",
+        8,
+        "REG_DWORD",
+    ),
+    (
+        "HKEY_LOCAL_MACHINE",
+        _GAMES_PROFILE,
+        "Priority",
+        6,
+        "REG_DWORD",
+    ),
+    (
+        "HKEY_LOCAL_MACHINE",
+        _GAMES_PROFILE,
+        "Scheduling Category",
+        "High",
+        "REG_SZ",
+    ),
+    (
+        "HKEY_LOCAL_MACHINE",
+        _GAMES_PROFILE,
+        "SFIO Priority",
+        "High",
+        "REG_SZ",
+    ),
+    (
+        "HKEY_LOCAL_MACHINE",
+        r"SYSTEM\CurrentControlSet\Control\PriorityControl",
+        "Win32PrioritySeparation",
+        38,
         "REG_DWORD",
     ),
 )

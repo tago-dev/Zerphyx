@@ -5,13 +5,16 @@ from pathlib import Path
 from typing import List, Optional
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QAction, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QPushButton,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -65,11 +68,13 @@ class MainWindow(QMainWindow):
         self._controller = OptimizationController()
         self._worker: Optional[_OptimizationWorker] = None
         self._last_toggle_activate: Optional[bool] = None
+        self._tray: Optional[QSystemTrayIcon] = None
 
         self._setup_window()
         self._build_ui()
         self.setStyleSheet(get_base_stylesheet())
         self._check_environment()
+        self._setup_tray()
 
     def _setup_window(self) -> None:
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
@@ -198,6 +203,106 @@ class MainWindow(QMainWindow):
         self._nav_home.setStyle(self._nav_home.style())
         self._nav_stats.setStyle(self._nav_stats.style())
 
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+
+        icon = self.windowIcon()
+        if icon.isNull():
+            icon = QApplication.style().standardIcon(
+                QApplication.style().StandardPixmap.SP_ComputerIcon
+            )
+
+        self._tray = QSystemTrayIcon(icon, self)
+        self._tray.setToolTip(f"{APP_NAME} v{APP_VERSION}")
+
+        menu = QMenu()
+        menu.setStyleSheet(
+            f"""
+            QMenu {{
+                background-color: #0b0d11;
+                color: #f1f5eb;
+                border: 1px solid #1b2028;
+                font-family: 'Segoe UI', sans-serif;
+                font-size: 12px;
+            }}
+            QMenu::item:selected {{
+                background-color: #2d3618;
+                color: #c6ff00;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: #1b2028;
+                margin: 4px 8px;
+            }}
+            """
+        )
+
+        title_action = QAction(f"{APP_NAME} v{APP_VERSION}", self)
+        title_action.setEnabled(False)
+        menu.addAction(title_action)
+        menu.addSeparator()
+
+        self._tray_show_action = QAction("Mostrar", self)
+        self._tray_show_action.triggered.connect(self._tray_toggle_window)
+        menu.addAction(self._tray_show_action)
+
+        self._tray_mode_action = QAction("Ativar Modo Competitivo", self)
+        self._tray_mode_action.triggered.connect(self._on_toggle_competitive)
+        menu.addAction(self._tray_mode_action)
+
+        menu.addSeparator()
+
+        quit_action = QAction("Sair", self)
+        quit_action.triggered.connect(QApplication.quit)
+        menu.addAction(quit_action)
+
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(self._on_tray_activated)
+        self._tray.show()
+
+    def _tray_toggle_window(self) -> None:
+        if self.isVisible():
+            self.hide()
+            if self._tray:
+                self._tray_show_action.setText("Mostrar")
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            if self._tray:
+                self._tray_show_action.setText("Ocultar")
+
+    @pyqtSlot(QSystemTrayIcon.ActivationReason)
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._tray_toggle_window()
+
+    def _update_tray_menu(self) -> None:
+        if not self._tray:
+            return
+        is_active = self._controller.is_competitive_mode
+        self._tray_mode_action.setText(
+            "Desativar Modo Competitivo" if is_active else "Ativar Modo Competitivo"
+        )
+        self._tray.setToolTip(
+            f"{APP_NAME} — {'MODO COMPETITIVO ATIVO' if is_active else 'Pronto'}"
+        )
+
+    def closeEvent(self, event) -> None:  # type: ignore[override]
+        if self._tray and self._tray.isVisible():
+            event.ignore()
+            self.hide()
+            self._tray_show_action.setText("Mostrar")
+            self._tray.showMessage(
+                APP_NAME,
+                "Zerphyx continua rodando na bandeja. Clique duas vezes para abrir.",
+                QSystemTrayIcon.MessageIcon.Information,
+                3000,
+            )
+        else:
+            event.accept()
+
     def _asset_path(self, filename: str) -> Path:
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
         return base / "assets" / "imagens" / filename
@@ -313,12 +418,14 @@ class MainWindow(QMainWindow):
 
         self._toggle_btn.setEnabled(True)
         self._refresh_game_detection()
+        self._update_tray_menu()
 
     @pyqtSlot(str)
     def _on_error(self, error: str) -> None:
         self._log(f"  [x] Error: {error}")
         self._set_status("ERROR OCCURRED", warning=True)
         self._toggle_btn.setEnabled(True)
+        self._update_tray_menu()
 
     def _log(self, message: str) -> None:
         self._log_area.append_entry(message)

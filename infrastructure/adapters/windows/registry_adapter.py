@@ -16,6 +16,12 @@ _VALUE_TYPES = {
     "REG_SZ": winreg.REG_SZ,
 }
 
+_NAGLE_BASE = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
+_NAGLE_VALUES = (
+    ("TcpAckFrequency", 1, winreg.REG_DWORD),
+    ("TCPNoDelay", 1, winreg.REG_DWORD),
+)
+
 
 class RegistryAdapter:
     """Aplica tweaks documentados com rollback completo."""
@@ -23,9 +29,136 @@ class RegistryAdapter:
     def __init__(self) -> None:
         self._logger = get_logger()
         self._original_values: dict[str, dict[str, Any]] = {}
+        self._nagle_originals: dict[str, dict[str, Any]] = {}
 
     def _make_key(self, hive: str, sub_key: str, value_name: str) -> str:
         return f"{hive}|{sub_key}|{value_name}"
+
+    def _apply_nagle_tweaks(self) -> list[OptimizationResult]:
+        results: list[OptimizationResult] = []
+        hive = winreg.HKEY_LOCAL_MACHINE
+
+        try:
+            with winreg.OpenKey(hive, _NAGLE_BASE, 0, winreg.KEY_READ) as base_key:
+                index = 0
+                adapter_guids: list[str] = []
+                while True:
+                    try:
+                        adapter_guids.append(winreg.EnumKey(base_key, index))
+                        index += 1
+                    except OSError:
+                        break
+        except Exception as exc:
+            self._logger.error(f"Failed to enumerate network adapters: {exc}")
+            results.append(
+                OptimizationResult(
+                    success=True,
+                    action="nagle_tweak_apply",
+                    message=f"Skipped Nagle tweaks — could not enumerate adapters: {exc}",
+                    new_value="noop",
+                )
+            )
+            return results
+
+        applied = 0
+        for guid in adapter_guids:
+            sub_key = f"{_NAGLE_BASE}\\{guid}"
+            for value_name, new_val, reg_type in _NAGLE_VALUES:
+                nagle_key = f"{guid}|{value_name}"
+                original_value: Any = None
+                existed = False
+                try:
+                    with winreg.OpenKey(hive, sub_key, 0, winreg.KEY_READ) as rk:
+                        try:
+                            original_value, _ = winreg.QueryValueEx(rk, value_name)
+                            existed = True
+                        except FileNotFoundError:
+                            existed = False
+                except Exception:
+                    pass
+
+                self._nagle_originals[nagle_key] = {
+                    "guid": guid,
+                    "sub_key": sub_key,
+                    "value_name": value_name,
+                    "existed": existed,
+                    "value": original_value,
+                    "reg_type": int(reg_type),
+                }
+
+                try:
+                    with winreg.OpenKey(hive, sub_key, 0, winreg.KEY_SET_VALUE) as wk:
+                        winreg.SetValueEx(wk, value_name, 0, reg_type, new_val)
+                    self._logger.log_modification(
+                        f"Registry (Nagle {guid}\\{value_name})",
+                        str(original_value if existed else "<missing>"),
+                        str(new_val),
+                    )
+                    applied += 1
+                except Exception as exc:
+                    self._logger.warning(f"Nagle tweak skipped for {guid}\\{value_name}: {exc}")
+
+        results.append(
+            OptimizationResult(
+                success=True,
+                action="nagle_tweak_apply",
+                message=f"Nagle algorithm disabled on {applied // len(_NAGLE_VALUES)} adapter(s)",
+                new_value=applied,
+            )
+        )
+        return results
+
+    def _restore_nagle_tweaks(self) -> list[OptimizationResult]:
+        if not self._nagle_originals:
+            return []
+
+        results: list[OptimizationResult] = []
+        hive = winreg.HKEY_LOCAL_MACHINE
+
+        for nagle_key, meta in list(self._nagle_originals.items()):
+            sub_key = str(meta["sub_key"])
+            value_name = str(meta["value_name"])
+            existed = bool(meta["existed"])
+            original_value = meta["value"]
+            original_type = int(meta["reg_type"])
+
+            try:
+                with winreg.OpenKey(hive, sub_key, 0, winreg.KEY_SET_VALUE) as wk:
+                    if existed:
+                        winreg.SetValueEx(wk, value_name, 0, original_type, original_value)
+                        self._logger.log_restoration(
+                            f"Registry (Nagle {meta['guid']}\\{value_name})",
+                            str(original_value),
+                        )
+                    else:
+                        try:
+                            winreg.DeleteValue(wk, value_name)
+                            self._logger.log_restoration(
+                                f"Registry (Nagle {meta['guid']}\\{value_name})",
+                                "<removed>",
+                            )
+                        except FileNotFoundError:
+                            pass
+                del self._nagle_originals[nagle_key]
+            except Exception as exc:
+                self._logger.warning(f"Nagle restore skipped for {sub_key}\\{value_name}: {exc}")
+                results.append(
+                    OptimizationResult(
+                        success=True,
+                        action="nagle_restore",
+                        message=f"Nagle restore skipped for {value_name} ({exc})",
+                        new_value="partial",
+                    )
+                )
+
+        results.append(
+            OptimizationResult(
+                success=True,
+                action="nagle_restore",
+                message="Nagle algorithm settings restored",
+            )
+        )
+        return results
 
     def apply_competitive_tweaks(self) -> list[OptimizationResult]:
         results: list[OptimizationResult] = []
@@ -94,11 +227,13 @@ class RegistryAdapter:
                     new_value="noop",
                 )
             )
+
+        results.extend(self._apply_nagle_tweaks())
         return results
 
     def restore_defaults(self) -> list[OptimizationResult]:
         results: list[OptimizationResult] = []
-        if not self._original_values:
+        if not self._original_values and not self._nagle_originals:
             return [
                 OptimizationResult(
                     success=True,
@@ -152,6 +287,7 @@ class RegistryAdapter:
                     )
                 )
 
+        results.extend(self._restore_nagle_tweaks())
         return results
 
     def snapshot_state(self) -> dict[str, object]:

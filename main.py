@@ -20,6 +20,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setApplicationName("Zerphyx")
+    app.setQuitOnLastWindowClosed(False)
 
     window = MainWindow()
     window.show()

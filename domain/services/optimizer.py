@@ -11,6 +11,7 @@ from domain.ports import (
     ProcessPort,
     RegistryPort,
     ServicePort,
+    TimerPort,
 )
 from domain.services.optimization_policy_engine import OptimizationPolicyEngine
 from domain.services.process_manager import ProcessManager
@@ -28,6 +29,7 @@ class ZerphyxOptimizer:
         process_service: ProcessPort,
         registry_service: RegistryPort,
         windows_service: ServicePort,
+        timer_service: TimerPort,
     ) -> None:
         self._logger = get_logger()
         self._session_store = SessionStore()
@@ -37,6 +39,7 @@ class ZerphyxOptimizer:
         self._process_service = process_service
         self._registry_service = registry_service
         self._windows_service = windows_service
+        self._timer_service = timer_service
         self._process_manager = ProcessManager(self._process_service)
         self._policy = OptimizationPolicyEngine()
         self._current_session_id: str | None = None
@@ -131,6 +134,7 @@ class ZerphyxOptimizer:
             rollback_results.append(self._power_manager.restore_original())
         if self._process_service.original_priorities:
             rollback_results.append(self._process_manager.restore())
+        rollback_results.append(self._timer_service.restore_resolution())
         return rollback_results
 
     def activate_competitive_mode(self) -> List[OptimizationResult]:
@@ -181,6 +185,9 @@ class ZerphyxOptimizer:
         process_result = self._process_manager.detect_and_optimize()
         results.append(process_result)
         self._state.optimized_process_pid = self._process_manager.optimized_pid
+
+        timer_result = self._timer_service.set_high_resolution()
+        results.append(timer_result)
 
         if self._transaction_failed(results):
             self._logger.error("Optimization failed. Triggering immediate rollback.")
@@ -248,6 +255,8 @@ class ZerphyxOptimizer:
                     message="No process priorities to restore",
                 )
             )
+
+        results.append(self._timer_service.restore_resolution())
 
         failed_restores = [result for result in results if not result.success]
         if failed_restores:
