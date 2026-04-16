@@ -118,13 +118,13 @@ class TestFullActivationFlow:
             r.action == "competitive_mode" and not r.success for r in results
         )
 
-    def test_no_game_triggers_rollback(self, optimizer, ports):
+    def test_no_game_does_not_trigger_rollback(self, optimizer, ports):
         ports["process"].find_game_process.return_value = None
 
         results = optimizer.activate_competitive_mode()
 
-        assert optimizer.is_competitive_mode is False
-        ports["registry"].restore_defaults.assert_called()
+        assert optimizer.is_competitive_mode is True
+        ports["registry"].restore_defaults.assert_not_called()
 
     def test_deactivate_when_nothing_active_is_noop(self, optimizer, ports):
         ports["process"].original_priorities = {}

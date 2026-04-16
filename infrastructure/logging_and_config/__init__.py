@@ -16,6 +16,9 @@ from .settings import (
     POWER_PLAN_HIGH_PERFORMANCE,
     OptimizationResult,
     REGISTRY_TWEAKS,
+    get_app_data_dir,
+    get_log_dir,
+    get_state_dir,
 )
 
 __all__ = [
@@ -35,4 +38,7 @@ __all__ = [
     "ZerphyxLogger",
     "get_logger",
     "SessionStore",
+    "get_app_data_dir",
+    "get_log_dir",
+    "get_state_dir",
 ]

@@ -63,9 +63,9 @@ class TestTransactionFailed:
         results = [_ok("registry_tweak_apply"), _fail("service_profile_apply")]
         assert optimizer._transaction_failed(results) is True
 
-    def test_game_detection_no_value_fails(self, optimizer):
+    def test_game_detection_no_value_does_not_fail(self, optimizer):
         results = [_ok("game_detection", new_value=None)]
-        assert optimizer._transaction_failed(results) is True
+        assert optimizer._transaction_failed(results) is False
 
     def test_game_detection_with_value_does_not_fail(self, optimizer):
         results = [_ok("game_detection", new_value="Counter-Strike 2")]
@@ -102,13 +102,13 @@ class TestActivateCompetitiveMode:
         assert optimizer_with_game.is_competitive_mode is False
         mock_registry.restore_defaults.assert_called()
 
-    def test_activate_rollback_when_no_game_detected(
+    def test_activate_succeeds_when_no_game_detected(
         self, optimizer, mock_process
     ):
         mock_process.find_game_process.return_value = None
         results = optimizer.activate_competitive_mode()
-        assert optimizer.is_competitive_mode is False
-        assert any(
+        assert optimizer.is_competitive_mode is True
+        assert not any(
             r.action == "competitive_mode" and not r.success for r in results
         )
 

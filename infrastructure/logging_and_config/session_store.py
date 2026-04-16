@@ -4,12 +4,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from infrastructure.logging_and_config.settings import get_state_dir
+
 
 class SessionStore:
-    """Gerencia leitura/escrita de sessoes em `state/`."""
+    """Gerencia leitura/escrita de sessoes em %APPDATA%/Zerphyx/state/."""
 
-    def __init__(self, state_dir: str = "state") -> None:
-        self._state_dir = Path(state_dir)
+    def __init__(self, state_dir: str | Path | None = None) -> None:
+        self._state_dir = Path(state_dir) if state_dir is not None else get_state_dir()
         self._state_dir.mkdir(parents=True, exist_ok=True)
 
     def save(self, session_data: dict[str, Any]) -> Path:

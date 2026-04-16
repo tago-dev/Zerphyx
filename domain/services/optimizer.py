@@ -118,12 +118,7 @@ class ZerphyxOptimizer:
         self._session_store.update_snapshot(self._current_session_id, snapshot)
 
     def _transaction_failed(self, results: List[OptimizationResult]) -> bool:
-        for result in results:
-            if not result.success:
-                return True
-            if result.action == "game_detection" and not result.new_value:
-                return True
-        return False
+        return any(not result.success for result in results)
 
     def _rollback_after_failure(self) -> List[OptimizationResult]:
         rollback_results: List[OptimizationResult] = []

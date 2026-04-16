@@ -1,14 +1,13 @@
 """Sistema de logging centralizado do Zerphyx."""
 
 import logging
-from pathlib import Path
 from typing import Optional
 
 from infrastructure.logging_and_config.settings import (
     LOG_DATE_FORMAT,
-    LOG_DIR,
     LOG_FILE,
     LOG_FORMAT,
+    get_log_dir,
 )
 
 
@@ -30,8 +29,7 @@ class ZerphyxLogger:
         ZerphyxLogger._initialized = True
 
     def _setup_logging(self) -> None:
-        log_path = Path(LOG_DIR)
-        log_path.mkdir(exist_ok=True)
+        log_path = get_log_dir()
 
         self._logger = logging.getLogger("zerphyx")
         self._logger.setLevel(logging.DEBUG)

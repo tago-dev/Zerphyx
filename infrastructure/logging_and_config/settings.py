@@ -1,6 +1,8 @@
 """Configuracoes e estruturas compartilhadas da aplicacao."""
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -115,6 +117,33 @@ LOG_DIR = "logs"
 LOG_FILE = "zerphyx.log"
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def get_app_data_dir() -> Path:
+    """Retorna a pasta base de dados da aplicacao.
+
+    No Windows: %APPDATA%/Zerphyx. Em outros sistemas (ou quando APPDATA
+    nao esta definido): ~/.zerphyx.
+    """
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        base = Path(appdata) / APP_NAME
+    else:
+        base = Path.home() / f".{APP_NAME.lower()}"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def get_state_dir() -> Path:
+    path = get_app_data_dir() / "state"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_log_dir() -> Path:
+    path = get_app_data_dir() / LOG_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @dataclass
