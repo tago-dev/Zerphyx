@@ -153,3 +153,19 @@ class ProcessAdapter:
         """Restaura prioridades a partir de snapshot persistido."""
         self._original_priorities.update(priorities)
         return self.restore_all_priorities()
+
+    def snapshot_priorities(self) -> dict[int, int]:
+        """Coleta prioridades atuais dos processos de jogo conhecidos.
+
+        Deve ser chamado antes de qualquer mutacao para registrar o estado
+        pre-otimizacao no snapshot da sessao.
+        """
+        game_executables = set(GAME_PROCESSES.values())
+        priorities: dict[int, int] = {}
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                if proc.info["name"] in game_executables:
+                    priorities[proc.info["pid"]] = proc.nice()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        return priorities

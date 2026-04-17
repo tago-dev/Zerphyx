@@ -55,6 +55,7 @@ def mock_process():
         new_value=128,
     )
     port.restore_all_priorities.return_value = [ok("priority_restore", "Restored")]
+    port.snapshot_priorities.return_value = {}
     return port
 
 

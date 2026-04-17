@@ -23,3 +23,6 @@ class ProcessPort(Protocol):
 
     def restore_all_priorities(self) -> list[OptimizationResult]:
         ...
+
+    def snapshot_priorities(self) -> dict[int, int]:
+        ...

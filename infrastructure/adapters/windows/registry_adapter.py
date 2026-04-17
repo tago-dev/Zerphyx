@@ -34,6 +34,30 @@ class RegistryAdapter:
     def _make_key(self, hive: str, sub_key: str, value_name: str) -> str:
         return f"{hive}|{sub_key}|{value_name}"
 
+    def _adapter_has_active_ip(self, hive: int, guid: str) -> bool:
+        """Retorna True se o adaptador tem IP estatico ou DHCP atribuido.
+
+        Considera ativo quando `IPAddress` (REG_MULTI_SZ/REG_SZ) ou
+        `DhcpIPAddress` contem um endereco diferente de vazio e diferente
+        de "0.0.0.0". Isso evita aplicar tweaks de rede em adaptadores
+        virtuais/desconectados (Hyper-V, VPN inativa, Loopback, etc.).
+        """
+        sub_key = f"{_NAGLE_BASE}\\{guid}"
+        try:
+            with winreg.OpenKey(hive, sub_key, 0, winreg.KEY_READ) as rk:
+                for value_name in ("IPAddress", "DhcpIPAddress"):
+                    try:
+                        raw, _ = winreg.QueryValueEx(rk, value_name)
+                    except FileNotFoundError:
+                        continue
+                    candidates = raw if isinstance(raw, (list, tuple)) else [raw]
+                    for ip in candidates:
+                        if isinstance(ip, str) and ip and ip != "0.0.0.0":
+                            return True
+        except Exception:
+            return False
+        return False
+
     def _apply_nagle_tweaks(self) -> list[OptimizationResult]:
         results: list[OptimizationResult] = []
         hive = winreg.HKEY_LOCAL_MACHINE
@@ -60,8 +84,26 @@ class RegistryAdapter:
             )
             return results
 
+        active_guids = [g for g in adapter_guids if self._adapter_has_active_ip(hive, g)]
+        skipped = len(adapter_guids) - len(active_guids)
+        if skipped:
+            self._logger.info(
+                f"Nagle: skipping {skipped} adapter(s) without active IP"
+            )
+
+        if not active_guids:
+            results.append(
+                OptimizationResult(
+                    success=True,
+                    action="nagle_tweak_apply",
+                    message="Skipped Nagle tweaks — no adapter with active IP",
+                    new_value="noop",
+                )
+            )
+            return results
+
         applied = 0
-        for guid in adapter_guids:
+        for guid in active_guids:
             sub_key = f"{_NAGLE_BASE}\\{guid}"
             for value_name, new_val, reg_type in _NAGLE_VALUES:
                 nagle_key = f"{guid}|{value_name}"

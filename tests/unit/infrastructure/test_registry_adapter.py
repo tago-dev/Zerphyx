@@ -129,7 +129,7 @@ class TestRestoreDefaults:
 
 
 class TestNagleTweaks:
-    def test_nagle_applied_to_adapters(self, adapter):
+    def test_nagle_skipped_when_no_adapter_has_ip(self, adapter):
         mock_key = MagicMock()
 
         def enum_side_effect(key, index):
@@ -152,7 +152,68 @@ class TestNagleTweaks:
 
         nagle = next(r for r in results if r.action == "nagle_tweak_apply")
         assert nagle.success is True
-        assert nagle.new_value == 4  # 2 adapters × 2 values (TcpAckFrequency + TCPNoDelay)
+        assert nagle.new_value == "noop"
+        assert "no adapter with active IP" in nagle.message
+
+    def test_nagle_applied_only_to_adapters_with_active_ip(self, adapter):
+        mock_key = MagicMock()
+        guids = ["{ACTIVE}", "{INACTIVE}"]
+
+        def enum_side_effect(key, index):
+            if index < len(guids):
+                return guids[index]
+            raise OSError
+
+        def query_side_effect(key, value_name):
+            # key mock does not distinguish subkeys; use a counter via closure
+            calls = query_side_effect.calls
+            query_side_effect.calls = calls + 1
+            # First adapter probe: IPAddress -> active IP
+            # Second adapter probe: both missing
+            return query_side_effect.responses[(calls, value_name)]
+
+        query_side_effect.calls = 0
+        # Ordem de chamadas no _adapter_has_active_ip: primeiro ACTIVE,
+        # depois INACTIVE. Para ACTIVE retornamos IP valido em IPAddress.
+        query_side_effect.responses = {}
+
+        def open_key_side_effect(hive, sub_key, *_args, **_kwargs):
+            open_key_side_effect.current_guid = (
+                "{ACTIVE}" if "{ACTIVE}" in sub_key else
+                "{INACTIVE}" if "{INACTIVE}" in sub_key else
+                None
+            )
+            ctx = MagicMock()
+            ctx.__enter__ = lambda s: mock_key
+            ctx.__exit__ = MagicMock(return_value=False)
+            return ctx
+
+        open_key_side_effect.current_guid = None
+
+        def query(key, value_name):
+            guid = open_key_side_effect.current_guid
+            if guid == "{ACTIVE}" and value_name == "IPAddress":
+                return (["192.168.1.10"], winreg.REG_MULTI_SZ)
+            raise FileNotFoundError
+
+        with _patch_winreg() as mwreg:
+            mwreg.HKEY_LOCAL_MACHINE = winreg.HKEY_LOCAL_MACHINE
+            mwreg.REG_DWORD = winreg.REG_DWORD
+            mwreg.REG_MULTI_SZ = winreg.REG_MULTI_SZ
+            mwreg.KEY_READ = winreg.KEY_READ
+            mwreg.KEY_SET_VALUE = winreg.KEY_SET_VALUE
+            mwreg.OpenKey.side_effect = open_key_side_effect
+            mwreg.QueryValueEx.side_effect = query
+            mwreg.EnumKey.side_effect = enum_side_effect
+
+            results = adapter._apply_nagle_tweaks()
+
+        nagle = next(r for r in results if r.action == "nagle_tweak_apply")
+        assert nagle.success is True
+        # Apenas o adaptador ACTIVE teve 2 valores gravados.
+        assert nagle.new_value == 2
+        # E snapshot tem originals apenas do adaptador ativo.
+        assert all("{ACTIVE}" in k for k in adapter._nagle_originals.keys())
 
     def test_nagle_enumeration_failure_returns_noop(self, adapter):
         with _patch_winreg() as mwreg:

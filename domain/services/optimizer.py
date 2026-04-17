@@ -1,6 +1,5 @@
 """Orquestrador transacional do modo competitivo."""
 
-from hashlib import sha256
 from typing import List
 from uuid import uuid4
 
@@ -15,6 +14,7 @@ from domain.ports import (
 )
 from domain.services.optimization_policy_engine import OptimizationPolicyEngine
 from domain.services.process_manager import ProcessManager
+from domain.services.safety_validator import SafetyValidator
 from infrastructure.logging_and_config import SessionStore, get_logger
 from infrastructure.logging_and_config.settings import OptimizationResult
 
@@ -30,6 +30,7 @@ class ZerphyxOptimizer:
         registry_service: RegistryPort,
         windows_service: ServicePort,
         timer_service: TimerPort,
+        safety_validator: SafetyValidator | None = None,
     ) -> None:
         self._logger = get_logger()
         self._session_store = SessionStore()
@@ -42,6 +43,7 @@ class ZerphyxOptimizer:
         self._timer_service = timer_service
         self._process_manager = ProcessManager(self._process_service)
         self._policy = OptimizationPolicyEngine()
+        self._safety_validator = safety_validator or SafetyValidator()
         self._current_session_id: str | None = None
 
     @property
@@ -74,19 +76,19 @@ class ZerphyxOptimizer:
         )
 
     def validate_safety(self) -> OptimizationResult:
-        """Ponto unico para regras de seguranca antes de mutacoes."""
-        return OptimizationResult(
-            success=True,
-            action="safety_check",
-            message="Safety validation passed",
-        )
+        """Delegacao ao SafetyValidator antes de qualquer mutacao."""
+        result = self._safety_validator.validate()
+        if not result.success:
+            self._logger.error(f"Safety validation failed: {result.message}")
+        else:
+            self._logger.info("Safety validation passed")
+        return result
 
     def _create_session(self) -> OptimizationSession:
         session_id = str(uuid4())
-        integrity_hash = sha256(session_id.encode("utf-8")).hexdigest()
         snapshot = {
             "power_plan_before": self._power_manager.get_active_plan(),
-            "process_priorities_before": {},
+            "process_priorities_before": self._process_service.snapshot_priorities(),
             "registry_snapshot": self._registry_service.snapshot_state(),
             "service_snapshot": self._windows_service.snapshot_state(),
         }
@@ -95,10 +97,11 @@ class ZerphyxOptimizer:
             status="active",
             applied_actions=[],
             snapshot_reference=f"state/session_{session_id}.json",
-            integrity_hash=integrity_hash,
+            integrity_hash=None,
             snapshot=snapshot,
         )
         self._session_store.save(session.__dict__)
+        session.integrity_hash = session.__dict__.get("integrity_hash")
         self._current_session_id = session_id
         return session
 
