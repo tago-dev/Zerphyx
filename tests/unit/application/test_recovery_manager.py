@@ -103,3 +103,91 @@ class TestRecoveryManager:
         }
         manager.recover_if_needed()
         power.restore_to_plan.assert_not_called()
+
+    def test_process_priorities_are_restored(self, patched_recovery):
+        manager, store, _power, process, *_ = patched_recovery
+        store.load_latest_active.return_value = {
+            "id": "pri-1",
+            "snapshot": {
+                "power_plan_before": None,
+                "process_priorities_before": {"1234": 8, "5678": 4},
+                "registry_snapshot": {},
+                "service_snapshot": {},
+            },
+        }
+
+        manager.recover_if_needed()
+
+        process.restore_snapshot.assert_called_once()
+        (parsed,), _ = process.restore_snapshot.call_args
+        assert parsed == {1234: 8, 5678: 4}
+
+    def test_registry_and_service_snapshots_are_forwarded(self, patched_recovery):
+        manager, store, _power, _process, registry, service = patched_recovery
+        reg_snap = {"values": {"k": "v"}}
+        svc_snap = {"services": {"s": {}}}
+        store.load_latest_active.return_value = {
+            "id": "snap-1",
+            "snapshot": {
+                "power_plan_before": None,
+                "process_priorities_before": {},
+                "registry_snapshot": reg_snap,
+                "service_snapshot": svc_snap,
+            },
+        }
+
+        manager.recover_if_needed()
+
+        registry.restore_from_snapshot.assert_called_once_with(reg_snap)
+        service.restore_from_snapshot.assert_called_once_with(svc_snap)
+
+    def test_recovery_skips_empty_snapshots(self, patched_recovery):
+        manager, store, _power, _process, registry, service = patched_recovery
+        store.load_latest_active.return_value = {
+            "id": "empty",
+            "snapshot": {
+                "power_plan_before": None,
+                "process_priorities_before": {},
+                "registry_snapshot": "not-a-dict",
+                "service_snapshot": None,
+            },
+        }
+
+        manager.recover_if_needed()
+
+        registry.restore_from_snapshot.assert_not_called()
+        service.restore_from_snapshot.assert_not_called()
+
+    def test_partial_registry_failure_marks_session_failed(self, patched_recovery):
+        manager, store, _power, _process, registry, _service = patched_recovery
+        registry.restore_from_snapshot.return_value = [
+            _ok("registry_restore"),
+            _fail("registry_restore"),
+        ]
+        store.load_latest_active.return_value = {
+            "id": "partial",
+            "snapshot": {
+                "power_plan_before": "guid",
+                "process_priorities_before": {},
+                "registry_snapshot": {"values": {}},
+                "service_snapshot": {},
+            },
+        }
+
+        results = manager.recover_if_needed()
+
+        store.update_status.assert_called_with("partial", "failed")
+        assert results[-1].action == "recovery_finalize"
+        assert results[-1].success is False
+        assert "Manual verification" in results[-1].message
+
+    def test_missing_snapshot_key_is_handled_gracefully(self, patched_recovery):
+        manager, store, power, process, registry, service = patched_recovery
+        store.load_latest_active.return_value = {"id": "bare"}
+
+        results = manager.recover_if_needed()
+
+        power.restore_to_plan.assert_not_called()
+        process.restore_snapshot.assert_not_called()
+        assert results[-1].action == "recovery_finalize"
+        assert results[-1].success is True

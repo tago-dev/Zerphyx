@@ -182,3 +182,67 @@ class TestDetectGame:
         result = optimizer.detect_game()
         assert result.new_value == "Counter-Strike 2"
         assert "42" in result.message
+
+
+class TestRollbackAfterFailure:
+    def test_rollback_marks_session_failed_and_resets_state(
+        self, optimizer_with_game, mock_registry, mock_power
+    ):
+        mock_power.original_plan_guid = "hp"
+        mock_registry.apply_competitive_tweaks.return_value = [
+            _fail("registry_tweak_apply", "denied")
+        ]
+        results = optimizer_with_game.activate_competitive_mode()
+        final = results[-1]
+        assert final.success is False
+        assert final.new_value == "failed"
+        assert optimizer_with_game.is_competitive_mode is False
+        assert optimizer_with_game._state.original_power_plan is None
+
+    def test_rollback_when_power_failed_restores_process(
+        self, optimizer_with_game, mock_power, mock_process
+    ):
+        mock_power.original_plan_guid = "hp"
+        mock_power.set_high_performance.return_value = _fail(
+            "power_plan_switch", "denied"
+        )
+        mock_process.original_priorities = {1234: 8}
+        optimizer_with_game.activate_competitive_mode()
+        mock_power.restore_original.assert_called()
+
+    def test_rollback_skips_power_restore_when_no_original_plan(
+        self, optimizer_with_game, mock_registry, mock_power
+    ):
+        mock_power.original_plan_guid = None
+        mock_registry.apply_competitive_tweaks.return_value = [
+            _fail("registry_tweak_apply", "denied")
+        ]
+        optimizer_with_game.activate_competitive_mode()
+        mock_power.restore_original.assert_not_called()
+
+    def test_rollback_always_restores_registry_service_and_timer(
+        self, optimizer_with_game, mock_registry, mock_service, mock_timer
+    ):
+        mock_registry.apply_competitive_tweaks.return_value = [
+            _fail("registry_tweak_apply", "denied")
+        ]
+        optimizer_with_game.activate_competitive_mode()
+        mock_registry.restore_defaults.assert_called()
+        mock_service.restore_defaults.assert_called()
+        mock_timer.restore_resolution.assert_called()
+
+
+class TestRestorableState:
+    def test_has_restorable_state_with_power_plan(self, optimizer, mock_power):
+        mock_power.original_plan_guid = "hp"
+        assert optimizer._has_restorable_state() is True
+
+    def test_has_restorable_state_with_priorities(self, optimizer, mock_process, mock_power):
+        mock_power.original_plan_guid = None
+        mock_process.original_priorities = {1: 8}
+        assert optimizer._has_restorable_state() is True
+
+    def test_no_restorable_state(self, optimizer, mock_process, mock_power):
+        mock_power.original_plan_guid = None
+        mock_process.original_priorities = {}
+        assert optimizer._has_restorable_state() is False

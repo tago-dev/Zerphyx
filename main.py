@@ -5,6 +5,7 @@ import sys
 from PyQt6.QtWidgets import QApplication
 
 from application.recovery_manager import RecoveryManager
+from infrastructure.adapters.windows.admin_adapter import AdminAdapter
 from infrastructure.logging_and_config.logger import get_logger
 from ui.main_window import MainWindow
 
@@ -13,6 +14,13 @@ def main() -> None:
     """Initialise and run the Zerphyx application."""
     logger = get_logger()
     logger.info("Starting Zerphyx")
+
+    admin = AdminAdapter()
+    if not admin.is_admin():
+        logger.warning("Not running as admin - requesting UAC elevation")
+        admin.request_elevation()
+        return
+
     recovery = RecoveryManager()
     for result in recovery.recover_if_needed():
         level = logger.info if result.success else logger.warning
