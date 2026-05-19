@@ -1,6 +1,6 @@
 """Orquestrador transacional do modo competitivo."""
 
-from typing import List
+from typing import List, Optional
 from uuid import uuid4
 
 from domain.entities import OptimizationSession, OptimizationState
@@ -301,3 +301,62 @@ class ZerphyxOptimizer:
             message=f"{game_name} detected (PID: {proc.pid})",
             new_value=game_name,
         )
+
+    def optimize_game_process(self, name: str, pid: int) -> OptimizationResult:
+        """Otimiza a prioridade de um processo de jogo recem-detectado."""
+        if not self._state.is_competitive_mode:
+            return OptimizationResult(
+                success=True,
+                action="process_priority",
+                message="Competitive mode is not active. Priority optimization skipped.",
+            )
+
+        self._logger.info(f"Optimizing dynamically started game: {name} (PID: {pid})")
+        result = self._process_service.set_high_priority(pid)
+        if result.success:
+            self._state.optimized_process_pid = pid
+            self._update_session_snapshot()
+            if self._is_effective_optimization(result):
+                self._state.modifications.append(result)
+        return result
+
+    def handle_game_stopped(self, name: str, pid: int) -> OptimizationResult:
+        """Trata o encerramento de um processo de jogo."""
+        if self._state.optimized_process_pid == pid:
+            self._state.optimized_process_pid = None
+
+        if pid in self._process_service.original_priorities:
+            self._process_service.restore_priority(pid)
+            self._update_session_snapshot()
+
+        return OptimizationResult(
+            success=True,
+            action="game_stopped",
+            message=f"Game process {name} (PID: {pid}) stopped",
+        )
+
+    def check_and_optimize_running_game(self) -> Optional[OptimizationResult]:
+        """Detecta jogo em execucao e o otimiza se o modo competitivo estiver ativo."""
+        if not self._state.is_competitive_mode:
+            return None
+
+        # Se ja temos um processo otimizado, verifica se ele ainda esta ativo
+        if self._state.optimized_process_pid:
+            import psutil
+            try:
+                if not psutil.pid_exists(self._state.optimized_process_pid):
+                    pid = self._state.optimized_process_pid
+                    self.handle_game_stopped("", pid)
+                else:
+                    return None
+            except Exception:
+                pass
+
+        result = self._process_manager.detect_and_optimize()
+        if result.success and self._process_manager.optimized_pid:
+            self._state.optimized_process_pid = self._process_manager.optimized_pid
+            self._update_session_snapshot()
+            if self._is_effective_optimization(result):
+                self._state.modifications.append(result)
+            return result
+        return None

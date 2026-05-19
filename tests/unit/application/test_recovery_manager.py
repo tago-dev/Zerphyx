@@ -34,6 +34,7 @@ def patched_recovery():
         process.restore_snapshot.return_value = [_ok("priority_restore")]
         registry.restore_from_snapshot.return_value = [_ok("registry_restore")]
         service.restore_from_snapshot.return_value = [_ok("service_restore")]
+        store.verify.return_value = True
 
         MockPower.return_value = power
         MockProcess.return_value = process
@@ -191,3 +192,25 @@ class TestRecoveryManager:
         process.restore_snapshot.assert_not_called()
         assert results[-1].action == "recovery_finalize"
         assert results[-1].success is True
+
+    def test_integrity_failure_aborts_recovery(self, patched_recovery):
+        manager, store, power, process, registry, service = patched_recovery
+        store.load_latest_active.return_value = {"id": "corrupted-123"}
+        store.verify.return_value = False
+
+        results = manager.recover_if_needed()
+
+        assert len(results) == 1
+        assert results[0].success is False
+        assert results[0].action == "recovery_check"
+        assert results[0].new_value == "integrity_failure"
+        assert "integrity check failed" in results[0].message
+
+        # Ensure no system mutation adapters were called
+        power.restore_to_plan.assert_not_called()
+        process.restore_snapshot.assert_not_called()
+        registry.restore_from_snapshot.assert_not_called()
+        service.restore_from_snapshot.assert_not_called()
+
+        # Ensure session was marked as failed
+        store.update_status.assert_called_once_with("corrupted-123", "failed")

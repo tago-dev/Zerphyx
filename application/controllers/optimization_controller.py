@@ -1,6 +1,6 @@
 """Controller de aplicacao para fluxo de otimizacao."""
 
-from typing import List
+from typing import List, Optional
 
 from application.use_cases import (
     ActivateCompetitiveModeUseCase,
@@ -51,3 +51,12 @@ class OptimizationController:
 
     def detect_game(self) -> OptimizationResult:
         return self._analyze_use_case.detect_game()
+
+    def optimize_game_process(self, name: str, pid: int) -> OptimizationResult:
+        return self._optimizer.optimize_game_process(name, pid)
+
+    def handle_game_stopped(self, name: str, pid: int) -> OptimizationResult:
+        return self._optimizer.handle_game_stopped(name, pid)
+
+    def check_and_optimize_running_game(self) -> Optional[OptimizationResult]:
+        return self._optimizer.check_and_optimize_running_game()

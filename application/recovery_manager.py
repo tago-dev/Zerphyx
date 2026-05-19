@@ -34,6 +34,19 @@ class RecoveryManager:
             ]
 
         session_id = session["id"]
+
+        # Verificar integridade da sessao para evitar restauracao a partir de dados corrompidos ou alterados
+        if not self._sessions.verify(session_id):
+            self._logger.error(f"Active session integrity check FAILED for session {session_id}! Aborting recovery for system safety.")
+            self._sessions.update_status(session_id, "failed")
+            return [
+                OptimizationResult(
+                    success=False,
+                    action="recovery_check",
+                    message="Active session integrity check failed. System recovery aborted for safety.",
+                    new_value="integrity_failure",
+                )
+            ]
         snapshot = session.get("snapshot", {})
         results: list[OptimizationResult] = []
 

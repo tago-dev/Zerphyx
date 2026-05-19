@@ -20,10 +20,12 @@ from PyQt6.QtWidgets import (
 )
 
 from application.controllers import OptimizationController
+from infrastructure.adapters.windows import WindowsProcessWatcher
 from infrastructure.logging_and_config.settings import (
     APP_NAME,
     APP_TAGLINE,
     APP_VERSION,
+    GAME_PROCESSES,
     OptimizationResult,
 )
 from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
@@ -60,6 +62,42 @@ class _OptimizationWorker(QThread):
             self.error_occurred.emit(str(exc))
 
 
+class ProcessWatcherWorker(QThread):
+    """Executa a escuta bloqueante do WMI em background thread."""
+
+    game_started = pyqtSignal(str, int)
+    game_stopped = pyqtSignal(str, int)
+    failed = pyqtSignal(str)
+
+    def __init__(self, game_executables: set[str]) -> None:
+        super().__init__()
+        self._intentional_stop = False
+        self.watcher = WindowsProcessWatcher(
+            game_executables=game_executables,
+            on_started=self._on_started,
+            on_stopped=self._on_stopped,
+            on_error=self._on_error,
+        )
+
+    def _on_started(self, name: str, pid: int) -> None:
+        self.game_started.emit(name, pid)
+
+    def _on_stopped(self, name: str, pid: int) -> None:
+        self.game_stopped.emit(name, pid)
+
+    def _on_error(self, exc: Exception) -> None:
+        if not self._intentional_stop:
+            self.failed.emit(str(exc))
+
+    def run(self) -> None:
+        self.watcher.start_listening()
+
+    def stop(self) -> None:
+        self._intentional_stop = True
+        self.watcher.stop()
+        self.wait()
+
+
 class MainWindow(QMainWindow):
     """Janela principal da aplicacao."""
 
@@ -69,12 +107,21 @@ class MainWindow(QMainWindow):
         self._worker: Optional[_OptimizationWorker] = None
         self._last_toggle_activate: Optional[bool] = None
         self._tray: Optional[QSystemTrayIcon] = None
+        self._watcher_worker: Optional[ProcessWatcherWorker] = None
+        self._fallback_timer = None
 
         self._setup_window()
         self._build_ui()
         self.setStyleSheet(get_base_stylesheet())
         self._check_environment()
         self._setup_tray()
+        
+        # Registra callback de encerramento limpo para threads de background
+        app = QApplication.instance()
+        if app:
+            app.aboutToQuit.connect(self._cleanup_threads)
+            
+        self._start_process_watcher()
 
     def _setup_window(self) -> None:
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
@@ -341,8 +388,77 @@ class MainWindow(QMainWindow):
                             max_width, Qt.TransformationMode.SmoothTransformation
                         )
                     )
-                    return True
         return False
+
+    def _start_process_watcher(self) -> None:
+        try:
+            game_exes = set(GAME_PROCESSES.values())
+            self._watcher_worker = ProcessWatcherWorker(game_exes)
+            self._watcher_worker.game_started.connect(self._on_game_started)
+            self._watcher_worker.game_stopped.connect(self._on_game_stopped)
+            self._watcher_worker.failed.connect(self._on_watcher_failed)
+            self._watcher_worker.start()
+            self._log("Process watcher thread started successfully")
+        except Exception as exc:
+            self._on_watcher_failed(str(exc))
+
+    def _cleanup_threads(self) -> None:
+        if hasattr(self, "_watcher_worker") and self._watcher_worker:
+            self._watcher_worker.stop()
+            self._watcher_worker = None
+        if hasattr(self, "_fallback_timer") and self._fallback_timer:
+            self._fallback_timer.stop()
+            self._fallback_timer = None
+
+    @pyqtSlot(str, int)
+    def _on_game_started(self, name: str, pid: int) -> None:
+        game_name = self._controller._optimizer._process_service.get_game_name(name)
+        self._log(f"[WMI Event] Game started: {game_name} ({name}, PID: {pid})")
+        
+        # Otimiza o processo se o Modo Competitivo estiver ativo
+        if self._controller.is_competitive_mode:
+            self._log(f"  Modo Competitivo ativo. Otimizando prioridade de {name}...")
+            result = self._controller.optimize_game_process(name, pid)
+            if result.success:
+                self._log(f"  [+] {result.message}")
+            else:
+                self._log(f"  [x] {result.message}")
+        
+        self._refresh_game_detection()
+
+    @pyqtSlot(str, int)
+    def _on_game_stopped(self, name: str, pid: int) -> None:
+        game_name = self._controller._optimizer._process_service.get_game_name(name)
+        self._log(f"[WMI Event] Game stopped: {game_name} ({name}, PID: {pid})")
+        
+        # Limpa o PID e restaura prioridades se necessario
+        result = self._controller.handle_game_stopped(name, pid)
+        if result.success and pid in self._controller._optimizer._process_service.original_priorities:
+            self._log(f"  [-] {result.message}")
+
+        self._refresh_game_detection()
+
+    @pyqtSlot(str)
+    def _on_watcher_failed(self, error_msg: str) -> None:
+        self._log(f"WMI event listener unavailable (Fallback active). Error: {error_msg}")
+        
+        # Inicia o QTimer para busca manual periodica de processos (Fallback)
+        if not hasattr(self, "_fallback_timer") or not self._fallback_timer:
+            from PyQt6.QtCore import QTimer
+            self._fallback_timer = QTimer(self)
+            self._fallback_timer.timeout.connect(self._poll_game_status)
+            self._fallback_timer.start(5000) # Busca a cada 5 segundos
+
+    def _poll_game_status(self) -> None:
+        # Verifica se ha novo jogo e otimiza
+        result = self._controller.check_and_optimize_running_game()
+        if result:
+            icon = "+" if result.success else "x"
+            self._log(f"[Fallback Polling] {result.message}")
+            if result.success:
+                self._log(f"  [{icon}] Dynamic priority optimization applied")
+        
+        self._refresh_game_detection()
 
     def _check_environment(self) -> None:
         result = self._controller.validate_environment()

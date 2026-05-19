@@ -21,6 +21,9 @@ class ProcessPort(Protocol):
     def set_high_priority(self, pid: int) -> OptimizationResult:
         ...
 
+    def restore_priority(self, pid: int) -> OptimizationResult:
+        ...
+
     def restore_all_priorities(self) -> list[OptimizationResult]:
         ...
 

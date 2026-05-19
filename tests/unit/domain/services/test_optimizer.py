@@ -246,3 +246,71 @@ class TestRestorableState:
         mock_power.original_plan_guid = None
         mock_process.original_priorities = {}
         assert optimizer._has_restorable_state() is False
+
+
+class TestDynamicProcessWatcherIntegration:
+    def test_optimize_game_process_when_not_competitive_mode(self, optimizer):
+        optimizer._state.is_competitive_mode = False
+        result = optimizer.optimize_game_process("cs2.exe", 1234)
+        assert result.success is True
+        assert "not active" in result.message
+        assert optimizer._state.optimized_process_pid is None
+
+    def test_optimize_game_process_when_competitive_mode(self, optimizer, mock_process):
+        optimizer._state.is_competitive_mode = True
+        mock_process.set_high_priority.return_value = _ok("process_priority", "Optimized to HIGH")
+        
+        result = optimizer.optimize_game_process("cs2.exe", 1234)
+        assert result.success is True
+        assert result.action == "process_priority"
+        assert optimizer._state.optimized_process_pid == 1234
+        assert mock_process.set_high_priority.called
+
+    def test_handle_game_stopped_clears_pid_and_restores_priority(self, optimizer, mock_process):
+        optimizer._state.is_competitive_mode = True
+        optimizer._state.optimized_process_pid = 1234
+        mock_process.original_priorities = {1234: 8}
+        mock_process.restore_priority.return_value = _ok("priority_restore", "Restored")
+
+        result = optimizer.handle_game_stopped("cs2.exe", 1234)
+        assert result.success is True
+        assert optimizer._state.optimized_process_pid is None
+        mock_process.restore_priority.assert_called_with(1234)
+
+    def test_check_and_optimize_running_game_when_not_competitive(self, optimizer):
+        optimizer._state.is_competitive_mode = False
+        result = optimizer.check_and_optimize_running_game()
+        assert result is None
+
+    @patch("psutil.pid_exists")
+    def test_check_and_optimize_running_game_when_already_optimized_and_alive(
+        self, mock_pid_exists, optimizer, mock_process
+    ):
+        optimizer._state.is_competitive_mode = True
+        optimizer._state.optimized_process_pid = 1234
+        mock_pid_exists.return_value = True
+
+        result = optimizer.check_and_optimize_running_game()
+        assert result is None
+        mock_pid_exists.assert_called_with(1234)
+
+    @patch("psutil.pid_exists")
+    def test_check_and_optimize_running_game_when_optimized_but_dead(
+        self, mock_pid_exists, optimizer, mock_process
+    ):
+        optimizer._state.is_competitive_mode = True
+        optimizer._state.optimized_process_pid = 1234
+        mock_pid_exists.return_value = False
+        mock_process.original_priorities = {}
+
+        fake_proc = MagicMock()
+        fake_proc.pid = 5678
+        fake_proc.name.return_value = "valorant.exe"
+        mock_process.find_game_process.return_value = fake_proc
+        mock_process.get_game_name.return_value = "Valorant"
+        mock_process.set_high_priority.return_value = _ok("process_priority", "Set HIGH")
+
+        result = optimizer.check_and_optimize_running_game()
+        assert result is not None
+        assert result.success is True
+        assert optimizer._state.optimized_process_pid == 5678
