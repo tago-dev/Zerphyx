@@ -3,7 +3,7 @@
 from typing import List, Optional
 from uuid import uuid4
 
-from domain.entities import OptimizationSession, OptimizationState
+from domain.entities import OptimizationSession, OptimizationState, GameProfile
 from domain.ports import (
     AdminPort,
     PowerPort,
@@ -45,6 +45,7 @@ class ZerphyxOptimizer:
         self._policy = OptimizationPolicyEngine()
         self._safety_validator = safety_validator or SafetyValidator()
         self._current_session_id: str | None = None
+        self._global_profile: GameProfile | None = None
 
     @property
     def state(self) -> OptimizationState:
@@ -135,7 +136,9 @@ class ZerphyxOptimizer:
         rollback_results.append(self._timer_service.restore_resolution())
         return rollback_results
 
-    def activate_competitive_mode(self) -> List[OptimizationResult]:
+    def activate_competitive_mode(
+        self, profile: GameProfile | None = None
+    ) -> List[OptimizationResult]:
         results: List[OptimizationResult] = []
 
         if self._state.is_competitive_mode:
@@ -148,8 +151,14 @@ class ZerphyxOptimizer:
             )
             return results
 
+        if profile is None:
+            profile = GameProfile(name="standard")
+
+        self._global_profile = profile
+        self._state.active_profile = profile.name
+
         self._logger.info("=" * 50)
-        self._logger.info("ACTIVATING COMPETITIVE MODE")
+        self._logger.info(f"ACTIVATING COMPETITIVE MODE (Profile: {profile.name.upper()})")
         self._logger.info("=" * 50)
 
         safety_result = self.validate_safety()
@@ -170,22 +179,27 @@ class ZerphyxOptimizer:
             )
         )
 
-        service_results = self._windows_service.apply_competitive_profile()
-        results.extend(service_results)
+        if profile.disable_services:
+            service_results = self._windows_service.apply_competitive_profile(profile.disable_services)
+            results.extend(service_results)
 
-        registry_results = self._registry_service.apply_competitive_tweaks()
-        results.extend(registry_results)
+        if profile.registry_tweaks:
+            registry_results = self._registry_service.apply_competitive_tweaks()
+            results.extend(registry_results)
 
-        power_result = self._power_manager.set_high_performance()
-        results.append(power_result)
-        self._state.original_power_plan = self._power_manager.original_plan_guid
+        if profile.power_plan:
+            power_result = self._power_manager.set_high_performance()
+            results.append(power_result)
+            self._state.original_power_plan = self._power_manager.original_plan_guid
 
-        process_result = self._process_manager.detect_and_optimize()
-        results.append(process_result)
-        self._state.optimized_process_pid = self._process_manager.optimized_pid
+        if profile.process_priority:
+            process_result = self._process_manager.detect_and_optimize()
+            results.append(process_result)
+            self._state.optimized_process_pid = self._process_manager.optimized_pid
 
-        timer_result = self._timer_service.set_high_resolution()
-        results.append(timer_result)
+        if profile.high_resolution_timer:
+            timer_result = self._timer_service.set_high_resolution()
+            results.append(timer_result)
 
         if self._transaction_failed(results):
             self._logger.error("Optimization failed. Triggering immediate rollback.")
@@ -193,6 +207,7 @@ class ZerphyxOptimizer:
             results.extend(rollback_results)
             self._mark_session("failed")
             self._state = OptimizationState()
+            self._global_profile = None
             results.append(
                 OptimizationResult(
                     success=False,
@@ -302,8 +317,8 @@ class ZerphyxOptimizer:
             new_value=game_name,
         )
 
-    def optimize_game_process(self, name: str, pid: int) -> OptimizationResult:
-        """Otimiza a prioridade de um processo de jogo recem-detectado."""
+    def optimize_game_process(self, name: str, pid: int, game_profile: GameProfile | None = None) -> OptimizationResult:
+        """Otimiza a prioridade de um processo de jogo recem-detectado e aplica seu perfil se aplicável."""
         if not self._state.is_competitive_mode:
             return OptimizationResult(
                 success=True,
@@ -312,16 +327,61 @@ class ZerphyxOptimizer:
             )
 
         self._logger.info(f"Optimizing dynamically started game: {name} (PID: {pid})")
-        result = self._process_service.set_high_priority(pid)
-        if result.success:
-            self._state.optimized_process_pid = pid
-            self._update_session_snapshot()
-            if self._is_effective_optimization(result):
-                self._state.modifications.append(result)
-        return result
+        results: List[OptimizationResult] = []
+
+        # Realizar transição de perfil se necessário
+        if game_profile and game_profile.name != self._state.active_profile:
+            self._logger.info(f"Transitioning from profile '{self._state.active_profile}' to game profile '{game_profile.name}'")
+            
+            # Rollback das otimizações do perfil anterior
+            self._registry_service.restore_defaults()
+            self._windows_service.restore_defaults()
+            if self._power_manager.original_plan_guid:
+                self._power_manager.restore_original()
+            self._timer_service.restore_resolution()
+
+            # Aplicar otimizações do novo perfil do jogo
+            self._state.active_profile = game_profile.name
+            
+            if game_profile.disable_services:
+                svc_res = self._windows_service.apply_competitive_profile(game_profile.disable_services)
+                results.extend(svc_res)
+            
+            if game_profile.registry_tweaks:
+                reg_res = self._registry_service.apply_competitive_tweaks()
+                results.extend(reg_res)
+                
+            if game_profile.power_plan:
+                pwr_res = self._power_manager.set_high_performance()
+                results.append(pwr_res)
+                
+            if game_profile.high_resolution_timer:
+                tmr_res = self._timer_service.set_high_resolution()
+                results.append(tmr_res)
+
+        # Aplicar prioridade do processo se ativado no perfil do jogo (ou se for o padrão)
+        apply_priority = True
+        if game_profile is not None:
+            apply_priority = game_profile.process_priority
+
+        if apply_priority:
+            result = self._process_service.set_high_priority(pid)
+            if result.success:
+                self._state.optimized_process_pid = pid
+                self._update_session_snapshot()
+                if self._is_effective_optimization(result):
+                    self._state.modifications.append(result)
+            return result
+        else:
+            return OptimizationResult(
+                success=True,
+                action="process_priority",
+                message=f"Process priority optimization skipped by game profile '{game_profile.name}'",
+            )
 
     def handle_game_stopped(self, name: str, pid: int) -> OptimizationResult:
         """Trata o encerramento de um processo de jogo."""
+        self._logger.info(f"Handling stopped game: {name} (PID: {pid})")
         if self._state.optimized_process_pid == pid:
             self._state.optimized_process_pid = None
 
@@ -329,10 +389,37 @@ class ZerphyxOptimizer:
             self._process_service.restore_priority(pid)
             self._update_session_snapshot()
 
+        # Restaurar o perfil global padrão se mudamos para um perfil específico de jogo
+        if self._global_profile and self._state.active_profile != self._global_profile.name:
+            self._logger.info(f"Restoring back to global profile: '{self._global_profile.name}'")
+            
+            # Rollback das otimizações do perfil de jogo
+            self._registry_service.restore_defaults()
+            self._windows_service.restore_defaults()
+            if self._power_manager.original_plan_guid:
+                self._power_manager.restore_original()
+            self._timer_service.restore_resolution()
+
+            # Re-aplicar otimizações do perfil global
+            self._state.active_profile = self._global_profile.name
+            profile = self._global_profile
+
+            if profile.disable_services:
+                self._windows_service.apply_competitive_profile(profile.disable_services)
+            
+            if profile.registry_tweaks:
+                self._registry_service.apply_competitive_tweaks()
+                
+            if profile.power_plan:
+                self._power_manager.set_high_performance()
+                
+            if profile.high_resolution_timer:
+                self._timer_service.set_high_resolution()
+
         return OptimizationResult(
             success=True,
             action="game_stopped",
-            message=f"Game process {name} (PID: {pid}) stopped",
+            message=f"Game process {name} (PID: {pid}) stopped and profile restored",
         )
 
     def check_and_optimize_running_game(self) -> Optional[OptimizationResult]:

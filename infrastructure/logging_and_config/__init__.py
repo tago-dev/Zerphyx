@@ -2,6 +2,7 @@
 
 from .logger import ZerphyxLogger, get_logger
 from .session_store import SessionStore
+from .profile_store import GameProfileStore
 from .settings import (
     APP_NAME,
     APP_TAGLINE,
@@ -38,6 +39,7 @@ __all__ = [
     "ZerphyxLogger",
     "get_logger",
     "SessionStore",
+    "GameProfileStore",
     "get_app_data_dir",
     "get_log_dir",
     "get_state_dir",

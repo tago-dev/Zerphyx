@@ -4,6 +4,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 from domain.services.optimizer import ZerphyxOptimizer
+from domain.entities.game_profile import GameProfile
 from infrastructure.logging_and_config.settings import OptimizationResult
 
 
@@ -98,7 +99,8 @@ class TestActivateCompetitiveMode:
         mock_registry.apply_competitive_tweaks.return_value = [
             _fail("registry_tweak_apply", "winreg denied")
         ]
-        results = optimizer_with_game.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        results = optimizer_with_game.activate_competitive_mode(profile)
         assert optimizer_with_game.is_competitive_mode is False
         mock_registry.restore_defaults.assert_called()
 
@@ -122,7 +124,8 @@ class TestActivateCompetitiveMode:
         mock_registry.apply_competitive_tweaks.return_value = [
             _fail("registry_tweak_apply", "denied")
         ]
-        optimizer_with_game.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        optimizer_with_game.activate_competitive_mode(profile)
         mock_timer.restore_resolution.assert_called()
 
 
@@ -192,7 +195,8 @@ class TestRollbackAfterFailure:
         mock_registry.apply_competitive_tweaks.return_value = [
             _fail("registry_tweak_apply", "denied")
         ]
-        results = optimizer_with_game.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        results = optimizer_with_game.activate_competitive_mode(profile)
         final = results[-1]
         assert final.success is False
         assert final.new_value == "failed"
@@ -217,7 +221,8 @@ class TestRollbackAfterFailure:
         mock_registry.apply_competitive_tweaks.return_value = [
             _fail("registry_tweak_apply", "denied")
         ]
-        optimizer_with_game.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        optimizer_with_game.activate_competitive_mode(profile)
         mock_power.restore_original.assert_not_called()
 
     def test_rollback_always_restores_registry_service_and_timer(
@@ -226,7 +231,8 @@ class TestRollbackAfterFailure:
         mock_registry.apply_competitive_tweaks.return_value = [
             _fail("registry_tweak_apply", "denied")
         ]
-        optimizer_with_game.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        optimizer_with_game.activate_competitive_mode(profile)
         mock_registry.restore_defaults.assert_called()
         mock_service.restore_defaults.assert_called()
         mock_timer.restore_resolution.assert_called()
@@ -314,3 +320,28 @@ class TestDynamicProcessWatcherIntegration:
         assert result is not None
         assert result.success is True
         assert optimizer._state.optimized_process_pid == 5678
+
+    def test_profile_transition_on_game_start(self, optimizer, mock_registry, mock_service):
+        optimizer._state.is_competitive_mode = True
+        optimizer._global_profile = GameProfile(name="standard", registry_tweaks=False)
+        optimizer._state.active_profile = "standard"
+        
+        game_prof = GameProfile(name="ultra", registry_tweaks=True, disable_services=["WSearch"])
+        result = optimizer.optimize_game_process("cs2.exe", 1234, game_profile=game_prof)
+        
+        assert result.success is True
+        assert optimizer._state.active_profile == "ultra"
+        mock_registry.apply_competitive_tweaks.assert_called_once()
+        mock_service.apply_competitive_profile.assert_called_once_with(["WSearch"])
+
+    def test_profile_restoration_on_game_stop(self, optimizer, mock_registry, mock_service):
+        optimizer._state.is_competitive_mode = True
+        optimizer._global_profile = GameProfile(name="standard", registry_tweaks=False)
+        optimizer._state.active_profile = "ultra"
+        
+        result = optimizer.handle_game_stopped("cs2.exe", 1234)
+        
+        assert result.success is True
+        assert optimizer._state.active_profile == "standard"
+        mock_registry.restore_defaults.assert_called_once()
+        mock_service.restore_defaults.assert_called_once()

@@ -7,6 +7,7 @@ from .process_watcher import WindowsProcessWatcher
 from .registry_adapter import RegistryAdapter
 from .service_adapter import ServiceAdapter
 from .timer_adapter import TimerAdapter
+from .startup_adapter import StartupAdapter
 
 __all__ = [
     "AdminAdapter",
@@ -16,4 +17,5 @@ __all__ = [
     "RegistryAdapter",
     "ServiceAdapter",
     "TimerAdapter",
+    "StartupAdapter",
 ]

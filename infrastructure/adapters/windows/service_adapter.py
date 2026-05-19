@@ -78,9 +78,16 @@ class ServiceAdapter:
         if result.returncode != 0 and "already running" not in result.stdout.lower():
             raise RuntimeError(result.stderr.strip() or result.stdout.strip())
 
-    def apply_competitive_profile(self) -> list[OptimizationResult]:
+    def apply_competitive_profile(
+        self, services_to_disable: list[str] | None = None
+    ) -> list[OptimizationResult]:
         results: list[OptimizationResult] = []
-        for service_name in COMPETITIVE_TUNABLE_SERVICES:
+        target_services = (
+            services_to_disable
+            if services_to_disable is not None
+            else COMPETITIVE_TUNABLE_SERVICES
+        )
+        for service_name in target_services:
             if service_name in CRITICAL_SERVICES:
                 results.append(
                     OptimizationResult(

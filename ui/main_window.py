@@ -30,6 +30,7 @@ from infrastructure.logging_and_config.settings import (
 )
 from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
 from ui.dashboard import DashboardWidget
+from ui.settings_widget import SettingsWidget
 from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
 
 try:
@@ -149,8 +150,14 @@ class MainWindow(QMainWindow):
         self._nav_stats.setCursor(Qt.CursorShape.PointingHandCursor)
         self._nav_stats.clicked.connect(lambda: self._navigate(1))
 
+        self._nav_settings = QPushButton("SETTINGS")
+        self._nav_settings.setObjectName("navBtn")
+        self._nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._nav_settings.clicked.connect(lambda: self._navigate(2))
+
         layout.addWidget(self._nav_home)
         layout.addWidget(self._nav_stats)
+        layout.addWidget(self._nav_settings)
         layout.addStretch(1)
         return bar
 
@@ -238,17 +245,29 @@ class MainWindow(QMainWindow):
         self._dashboard = DashboardWidget()
         self._stack.addWidget(self._dashboard)
 
+        self._settings = SettingsWidget(self._controller)
+        self._stack.addWidget(self._settings)
+
     def _navigate(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
+        
+        # Reset navigation button styles
+        self._nav_home.setObjectName("navBtn")
+        self._nav_stats.setObjectName("navBtn")
+        self._nav_settings.setObjectName("navBtn")
+        
         if index == 0:
             self._nav_home.setObjectName("navBtnActive")
-            self._nav_stats.setObjectName("navBtn")
-        else:
-            self._nav_home.setObjectName("navBtn")
+        elif index == 1:
             self._nav_stats.setObjectName("navBtnActive")
             self._dashboard.refresh()
+        elif index == 2:
+            self._nav_settings.setObjectName("navBtnActive")
+            self._settings.refresh()
+            
         self._nav_home.setStyle(self._nav_home.style())
         self._nav_stats.setStyle(self._nav_stats.style())
+        self._nav_settings.setStyle(self._nav_settings.style())
 
     def _setup_tray(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -417,7 +436,8 @@ class MainWindow(QMainWindow):
         
         # Otimiza o processo se o Modo Competitivo estiver ativo
         if self._controller.is_competitive_mode:
-            self._log(f"  Modo Competitivo ativo. Otimizando prioridade de {name}...")
+            profile_name = self._controller.get_game_profile(name)
+            self._log(f"  Modo Competitivo ativo. Otimizando {name} com perfil '{profile_name.upper()}'...")
             result = self._controller.optimize_game_process(name, pid)
             if result.success:
                 self._log(f"  [+] {result.message}")

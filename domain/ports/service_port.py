@@ -8,7 +8,9 @@ from infrastructure.logging_and_config.settings import OptimizationResult
 class ServicePort(Protocol):
     """Contrato para ajustes de servicos no modo competitivo."""
 
-    def apply_competitive_profile(self) -> list[OptimizationResult]:
+    def apply_competitive_profile(
+        self, services_to_disable: list[str] | None = None
+    ) -> list[OptimizationResult]:
         ...
 
     def restore_defaults(self) -> list[OptimizationResult]:

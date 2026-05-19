@@ -14,3 +14,4 @@ class OptimizationState:
     original_power_plan: Optional[str] = None
     optimized_process_pid: Optional[int] = None
     modifications: List[OptimizationResult] = field(default_factory=list)
+    active_profile: str = "standard"

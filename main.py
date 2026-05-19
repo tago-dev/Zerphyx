@@ -31,9 +31,11 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
 
     window = MainWindow()
-    window.show()
-
-    logger.info("UI initialised — ready")
+    if "--minimized" not in sys.argv:
+        window.show()
+        logger.info("UI initialised — ready")
+    else:
+        logger.info("UI initialised in minimized mode (system tray) — ready")
 
     exit_code = app.exec()
     logger.info(f"Zerphyx exiting (code {exit_code})")

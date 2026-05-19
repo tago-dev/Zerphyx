@@ -8,6 +8,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 from domain.services.optimizer import ZerphyxOptimizer
+from domain.entities.game_profile import GameProfile
 from infrastructure.logging_and_config.settings import OptimizationResult
 
 
@@ -60,7 +61,8 @@ class TestFullActivationFlow:
     def test_full_activation_with_game_succeeds(self, optimizer, ports):
         _setup_game(ports)
 
-        results = optimizer.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True, disable_services=["SysMain"])
+        results = optimizer.activate_competitive_mode(profile)
 
         assert optimizer.is_competitive_mode is True
         assert any(r.action == "snapshot_create" and r.success for r in results)
@@ -108,7 +110,8 @@ class TestFullActivationFlow:
             _fail("registry_tweak_apply", "Access denied")
         ]
 
-        results = optimizer.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True)
+        results = optimizer.activate_competitive_mode(profile)
 
         assert optimizer.is_competitive_mode is False
         ports["registry"].restore_defaults.assert_called()
@@ -139,7 +142,7 @@ class TestFullActivationFlow:
         _setup_game(ports)
         call_order = []
 
-        ports["service"].apply_competitive_profile.side_effect = lambda: (
+        ports["service"].apply_competitive_profile.side_effect = lambda *args: (
             call_order.append("service"),
             [_ok("service_profile_apply", new_value={"running": False})]
         )[-1]
@@ -156,7 +159,8 @@ class TestFullActivationFlow:
             _ok("timer_resolution")
         )[-1]
 
-        optimizer.activate_competitive_mode()
+        profile = GameProfile(name="ultra", registry_tweaks=True, disable_services=["SysMain"])
+        optimizer.activate_competitive_mode(profile)
 
         assert call_order.index("service") < call_order.index("registry")
         assert call_order.index("registry") < call_order.index("power")
