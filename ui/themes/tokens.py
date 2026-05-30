@@ -55,12 +55,14 @@ RADIUS: dict[str, int] = {
 }
 
 SIZES: dict[str, int] = {
-    "window_min_width": 420,
-    "window_min_height": 700,
-    "window_default_width": 430,
-    "window_default_height": 820,
+    "window_min_width": 1024,
+    "window_min_height": 720,
+    "window_default_width": 1280,
+    "window_default_height": 720,
+    "sidebar_width": 240,
     "cta_height": 70,
     "logo_max_width": 156,
     "slogan_max_width": 220,
     "log_min_height": 270,
 }
+

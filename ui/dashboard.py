@@ -337,20 +337,36 @@ class DashboardWidget(QWidget):
         content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         scroll.setWidget(content)
 
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACING["xxl"], SPACING["lg"], SPACING["xxl"], SPACING["lg"])
-        layout.setSpacing(SPACING["md"])
+        main_layout = QHBoxLayout(content)
+        main_layout.setContentsMargins(SPACING["xxl"], SPACING["lg"], SPACING["xxl"], SPACING["lg"])
+        main_layout.setSpacing(SPACING["xl"])
+
+        # Left Column: Metrics and History
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(SPACING["md"])
 
         self._metrics_card = _MetricsCard()
-        layout.addWidget(self._metrics_card)
+        left_layout.addWidget(self._metrics_card)
 
         self._history_card = _SessionHistoryCard()
-        layout.addWidget(self._history_card)
+        left_layout.addWidget(self._history_card)
+
+        left_layout.addStretch(1)
+        main_layout.addWidget(left_widget, stretch=4)
+
+        # Right Column: Comparison Card (Before vs After)
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(SPACING["md"])
 
         self._compare_card = _CompareCard()
-        layout.addWidget(self._compare_card)
+        right_layout.addWidget(self._compare_card)
 
-        layout.addStretch(1)
+        right_layout.addStretch(1)
+        main_layout.addWidget(right_widget, stretch=6)
 
     def refresh(self) -> None:
         """Recarrega dados de sessão e reinicia métricas ao vivo."""

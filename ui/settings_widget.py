@@ -53,11 +53,26 @@ class SettingsWidget(QWidget):
         content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         scroll.setWidget(content)
 
-        self._layout = QVBoxLayout(content)
-        self._layout.setContentsMargins(
+        main_layout = QHBoxLayout(content)
+        main_layout.setContentsMargins(
             SPACING["xxl"], SPACING["lg"], SPACING["xxl"], SPACING["lg"]
         )
-        self._layout.setSpacing(SPACING["md"])
+        main_layout.setSpacing(SPACING["xl"])
+
+        # Left Column Layout for Global / Custom Settings
+        left_widget = QWidget()
+        self._left_layout = QVBoxLayout(left_widget)
+        self._left_layout.setContentsMargins(0, 0, 0, 0)
+        self._left_layout.setSpacing(SPACING["md"])
+
+        # Right Column Layout for Game Profiles
+        right_widget = QWidget()
+        self._right_layout = QVBoxLayout(right_widget)
+        self._right_layout.setContentsMargins(0, 0, 0, 0)
+        self._right_layout.setSpacing(SPACING["md"])
+
+        main_layout.addWidget(left_widget, stretch=5)
+        main_layout.addWidget(right_widget, stretch=5)
 
         # 1. CARD: Automação de Inicialização
         self._build_autostart_card()
@@ -71,7 +86,8 @@ class SettingsWidget(QWidget):
         # 4. CARD: Perfis de Jogos Cadastrados
         self._build_game_profiles_card()
 
-        self._layout.addStretch(1)
+        self._left_layout.addStretch(1)
+        self._right_layout.addStretch(1)
 
         # Stylesheet premium para Dropdowns (QComboBox)
         self.setStyleSheet(
@@ -148,7 +164,7 @@ class SettingsWidget(QWidget):
 
     def _build_autostart_card(self) -> None:
         self._autostart_card = Card(object_name="autostartCard")
-        self._layout.addWidget(self._autostart_card)
+        self._left_layout.addWidget(self._autostart_card)
 
         title = QLabel("INICIALIZAÇÃO AUTOMÁTICA")
         title.setObjectName("sectionTitle")
@@ -166,7 +182,7 @@ class SettingsWidget(QWidget):
 
     def _build_global_profile_card(self) -> None:
         self._global_card = Card(object_name="globalProfileCard")
-        self._layout.addWidget(self._global_card)
+        self._left_layout.addWidget(self._global_card)
 
         title = QLabel("PERFIL DE OTIMIZAÇÃO GLOBAL")
         title.setObjectName("sectionTitle")
@@ -187,7 +203,7 @@ class SettingsWidget(QWidget):
 
     def _build_custom_settings_card(self) -> None:
         self._custom_card = Card(object_name="customSettingsCard")
-        self._layout.addWidget(self._custom_card)
+        self._left_layout.addWidget(self._custom_card)
 
         title = QLabel("AJUSTES PERSONALIZADOS (CUSTOM)")
         title.setObjectName("sectionTitle")
@@ -292,7 +308,7 @@ class SettingsWidget(QWidget):
 
     def _build_game_profiles_card(self) -> None:
         self._games_card = Card(object_name="gameProfilesCard")
-        self._layout.addWidget(self._games_card)
+        self._right_layout.addWidget(self._games_card)
 
         title = QLabel("PERFIS DE JOGOS SUPORTADOS")
         title.setObjectName("sectionTitle")

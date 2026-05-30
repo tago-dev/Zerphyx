@@ -51,7 +51,11 @@ def get_base_stylesheet() -> str:
     }}
     #navBar {{
         background-color: {COLORS["bg_secondary"]};
-        border-bottom: 1px solid {COLORS["border_soft"]};
+        border-right: 1px solid {COLORS["border_soft"]};
+    }}
+    #sidebarLogo, #logoContainer, #navBar QWidget, #navBar QLabel {{
+        background-color: transparent;
+        border: none;
     }}
     #navBtn {{
         font-size: {TYPOGRAPHY["size_sm"]};
@@ -60,21 +64,36 @@ def get_base_stylesheet() -> str:
         color: {COLORS["text_muted"]};
         background-color: transparent;
         border: none;
-        border-bottom: 2px solid transparent;
-        padding: {SPACING["sm"]}px {SPACING["xl"]}px;
+        border-left: 3px solid transparent;
+        padding: {SPACING["md"]}px {SPACING["xl"]}px;
+        text-align: left;
     }}
     #navBtn:hover {{
         color: {COLORS["text_secondary"]};
+        background-color: #171c12;
     }}
     #navBtnActive {{
         font-size: {TYPOGRAPHY["size_sm"]};
         font-weight: 700;
         letter-spacing: 1px;
         color: {COLORS["accent_primary"]};
-        background-color: transparent;
+        background-color: {COLORS["accent_secondary"]};
         border: none;
-        border-bottom: 2px solid {COLORS["accent_primary"]};
-        padding: {SPACING["sm"]}px {SPACING["xl"]}px;
+        border-left: 3px solid {COLORS["accent_primary"]};
+        padding: {SPACING["md"]}px {SPACING["xl"]}px;
+        text-align: left;
+    }}
+    #sidebarVersion {{
+        font-size: {TYPOGRAPHY["size_xs"]};
+        color: {COLORS["text_muted"]};
+        font-weight: 600;
+        letter-spacing: 1px;
+        background-color: transparent;
+    }}
+    #sidebarSocials {{
+        font-size: {TYPOGRAPHY["size_sm"]};
+        color: {COLORS["text_muted"]};
+        background-color: transparent;
     }}
     #sectionTitle {{
         font-size: {TYPOGRAPHY["size_sm"]};

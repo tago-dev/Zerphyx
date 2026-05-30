@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -31,7 +32,7 @@ from infrastructure.logging_and_config.settings import (
 from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
 from ui.dashboard import DashboardWidget
 from ui.settings_widget import SettingsWidget
-from ui.themes import COLORS, SIZES, SPACING, get_base_stylesheet
+from ui.themes import COLORS, RADIUS, SIZES, SPACING, get_base_stylesheet
 
 try:
     from PyQt6.QtSvg import QSvgRenderer
@@ -136,92 +137,151 @@ class MainWindow(QMainWindow):
     def _build_nav_bar(self) -> QWidget:
         bar = QWidget()
         bar.setObjectName("navBar")
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(SPACING["md"], 0, SPACING["md"], 0)
-        layout.setSpacing(0)
+        layout = QVBoxLayout(bar)
+        layout.setContentsMargins(0, SPACING["md"], 0, SPACING["md"])
+        layout.setSpacing(SPACING["sm"])
 
-        self._nav_home = QPushButton("HOME")
+        # Logo at the top of the sidebar
+        logo_container = QWidget()
+        logo_container.setObjectName("logoContainer")
+        logo_layout = QHBoxLayout(logo_container)
+        logo_layout.setContentsMargins(SPACING["xl"], 0, SPACING["xl"], 0)
+        
+        logo = QLabel()
+        logo.setObjectName("sidebarLogo")
+        logo.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._load_brand_image(logo, "logo_zerphyx_duaslinhas.png", max_width=180)
+        logo_layout.addWidget(logo)
+        layout.addWidget(logo_container)
+        
+        # Spacer below logo
+        layout.addSpacing(SPACING["xs"])
+
+        # Navigation buttons stacked vertically
+        self._nav_home = QPushButton("PAINEL")
         self._nav_home.setObjectName("navBtnActive")
         self._nav_home.setCursor(Qt.CursorShape.PointingHandCursor)
         self._nav_home.clicked.connect(lambda: self._navigate(0))
+        self._nav_home.setFixedHeight(48)
 
-        self._nav_stats = QPushButton("STATS")
+        self._nav_stats = QPushButton("MÉTRICAS")
         self._nav_stats.setObjectName("navBtn")
         self._nav_stats.setCursor(Qt.CursorShape.PointingHandCursor)
         self._nav_stats.clicked.connect(lambda: self._navigate(1))
+        self._nav_stats.setFixedHeight(48)
 
-        self._nav_settings = QPushButton("SETTINGS")
+        self._nav_settings = QPushButton("AJUSTES")
         self._nav_settings.setObjectName("navBtn")
         self._nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self._nav_settings.clicked.connect(lambda: self._navigate(2))
+        self._nav_settings.setFixedHeight(48)
 
         layout.addWidget(self._nav_home)
         layout.addWidget(self._nav_stats)
         layout.addWidget(self._nav_settings)
+        
         layout.addStretch(1)
+
+        # Bottom version container
+        footer_container = QWidget()
+        footer_layout = QVBoxLayout(footer_container)
+        footer_layout.setContentsMargins(SPACING["xl"], 0, SPACING["xl"], 0)
+        footer_layout.setSpacing(SPACING["xs"])
+
+        version_lbl = QLabel(f"v{APP_VERSION} - ALPHA")
+        version_lbl.setObjectName("sidebarVersion")
+        version_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        footer_layout.addWidget(version_lbl)
+        layout.addWidget(footer_container)
+        
+        bar.setFixedWidth(SIZES["sidebar_width"])
         return bar
 
     def _build_home_page(self) -> QWidget:
         page = QWidget()
         page.setObjectName("rootContainer")
 
-        root = QVBoxLayout(page)
-        root.setContentsMargins(
-            SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"]
-        )
-        root.setSpacing(SPACING["md"])
+        main_layout = QHBoxLayout(page)
+        main_layout.setContentsMargins(SPACING["xxl"], SPACING["xl"], SPACING["xxl"], SPACING["lg"])
+        main_layout.setSpacing(SPACING["xl"])
 
-        header_card = Card(object_name="headerCard", transparent=True)
-        header_layout = header_card.content_layout
-        header_layout.setSpacing(SPACING["xs"])
+        # LEFT COLUMN: Title, Welcome info, Optimization status badge, big trigger button
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(SPACING["md"])
 
-        self._logo = QLabel()
-        self._logo.setObjectName("brandImage")
-        self._logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._load_brand_image(
-            self._logo, "logo_zerphyx.svg", max_width=SIZES["logo_max_width"]
-        )
-        header_layout.addWidget(self._logo)
+        try:
+            import os
+            username = os.getlogin()
+        except Exception:
+            username = "tago"
 
-        self._slogan = QLabel(APP_TAGLINE.upper())
-        self._slogan.setObjectName("slogan")
-        self._slogan.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        if self._load_brand_image(
-            self._slogan, "slogan.svg", max_width=SIZES["slogan_max_width"]
-        ):
-            self._slogan.setObjectName("sloganImage")
-        header_layout.addWidget(self._slogan)
+        welcome_title = QLabel(f"Saudações, {username}")
+        welcome_title.setStyleSheet("font-size: 26px; font-weight: 700; color: #f1f5eb; background-color: transparent;")
+        left_layout.addWidget(welcome_title)
 
-        root.addWidget(header_card)
+        welcome_subtitle = QLabel("Visão Geral do Sistema e Métricas de Desempenho")
+        welcome_subtitle.setStyleSheet("font-size: 13px; color: #b9c59a; background-color: transparent;")
+        left_layout.addWidget(welcome_subtitle)
 
+        # Large premium CTA card
+        optimize_card = Card(object_name="optimizeCtaCard")
+        optimize_card.setStyleSheet(f"""
+            QFrame#optimizeCtaCard {{
+                background-color: {COLORS["surface_card_alt"]};
+                border: 1px solid {COLORS["border_accent"]};
+                border-radius: {RADIUS["md"]}px;
+            }}
+        """)
+        opt_layout = optimize_card.content_layout
+        opt_layout.setContentsMargins(SPACING["lg"], SPACING["lg"], SPACING["lg"], SPACING["lg"])
+        opt_layout.setSpacing(SPACING["sm"])
+        
+        opt_title = QLabel("Otimize seu PC")
+        opt_title.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {COLORS['accent_primary']}; background-color: transparent;")
+        opt_layout.addWidget(opt_title)
+        
+        opt_desc = QLabel("Aplique ajustes de desempenho e aumente a velocidade do seu sistema instantaneamente suspendendo gargalos de segundo plano.")
+        opt_desc.setWordWrap(True)
+        opt_desc.setStyleSheet(f"font-size: 12px; color: {COLORS['text_secondary']}; background-color: transparent;")
+        opt_layout.addWidget(opt_desc)
+        left_layout.addWidget(optimize_card)
+
+        # Status badge and button
         self._status_label = StatusBadge("INITIALIZING...")
-        root.addWidget(self._status_label)
+        left_layout.addWidget(self._status_label)
 
         self._toggle_btn = PrimaryButton("ACTIVATE COMPETITIVE MODE")
         self._toggle_btn.setMinimumHeight(SIZES["cta_height"])
         self._toggle_btn.clicked.connect(self._on_toggle_competitive)
-        root.addWidget(self._toggle_btn)
+        left_layout.addWidget(self._toggle_btn)
 
         self._game_label = QLabel()
         self._game_label.setObjectName("gameLabel")
-        self._game_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._game_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self._game_label.setVisible(False)
-        root.addWidget(self._game_label)
+        left_layout.addWidget(self._game_label)
 
-        log_title = QLabel("Activity Logs:")
+        left_layout.addStretch(1)
+        main_layout.addWidget(left_widget, stretch=4)
+
+        # RIGHT COLUMN: Activity logs taking full height
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(SPACING["sm"])
+
+        log_title = QLabel("Logs de Atividade:")
         log_title.setObjectName("logTitle")
-        root.addWidget(log_title)
+        right_layout.addWidget(log_title)
 
         self._log_area = LogViewer()
-        self._log_area.setMinimumHeight(SIZES["log_min_height"])
-        root.addWidget(self._log_area)
+        self._log_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        right_layout.addWidget(self._log_area)
 
-        root.addStretch(1)
-
-        footer = QLabel(f"v{APP_VERSION} - ALPHA TEST")
-        footer.setObjectName("footer")
-        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(footer)
+        main_layout.addWidget(right_widget, stretch=6)
 
         return page
 
@@ -229,7 +289,7 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
 
-        outer = QVBoxLayout(central)
+        outer = QHBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 

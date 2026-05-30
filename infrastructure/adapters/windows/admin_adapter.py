@@ -42,12 +42,13 @@ class AdminAdapter:
 
         self._logger.info("Requesting UAC elevation")
         try:
+            import os
             ctypes.windll.shell32.ShellExecuteW(  # type: ignore[attr-defined]
                 None,
                 "runas",
                 sys.executable,
                 " ".join(sys.argv),
-                None,
+                os.getcwd(),
                 1,
             )
             sys.exit(0)

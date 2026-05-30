@@ -18,11 +18,13 @@ class WindowsProcessWatcher:
         game_executables: Set[str],
         on_started: Optional[Callable[[str, int], None]] = None,
         on_stopped: Optional[Callable[[str, int], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
         self._logger = get_logger()
         self._game_executables = {exe.lower() for exe in game_executables}
         self._on_started = on_started
         self._on_stopped = on_stopped
+        self._on_error = on_error
         self._running = False
 
     @property
@@ -91,6 +93,8 @@ class WindowsProcessWatcher:
 
         except Exception as exc:
             self._logger.error(f"Failed to start WMI Process Watcher: {exc}")
+            if self._on_error:
+                self._on_error(exc)
             self._running = False
         finally:
             pythoncom.CoUninitialize()
