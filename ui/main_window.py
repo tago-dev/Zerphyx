@@ -31,6 +31,7 @@ from infrastructure.logging_and_config.settings import (
 )
 from ui.components import Card, LogViewer, PrimaryButton, StatusBadge
 from ui.dashboard import DashboardWidget
+from ui.limpeza_widget import LimpezaWidget
 from ui.settings_widget import SettingsWidget
 from ui.themes import COLORS, RADIUS, SIZES, SPACING, get_base_stylesheet
 
@@ -164,19 +165,26 @@ class MainWindow(QMainWindow):
         self._nav_home.clicked.connect(lambda: self._navigate(0))
         self._nav_home.setFixedHeight(48)
 
+        self._nav_clean = QPushButton("LIMPEZA")
+        self._nav_clean.setObjectName("navBtn")
+        self._nav_clean.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._nav_clean.clicked.connect(lambda: self._navigate(1))
+        self._nav_clean.setFixedHeight(48)
+
         self._nav_stats = QPushButton("MÉTRICAS")
         self._nav_stats.setObjectName("navBtn")
         self._nav_stats.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_stats.clicked.connect(lambda: self._navigate(1))
+        self._nav_stats.clicked.connect(lambda: self._navigate(2))
         self._nav_stats.setFixedHeight(48)
 
         self._nav_settings = QPushButton("AJUSTES")
         self._nav_settings.setObjectName("navBtn")
         self._nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_settings.clicked.connect(lambda: self._navigate(2))
+        self._nav_settings.clicked.connect(lambda: self._navigate(3))
         self._nav_settings.setFixedHeight(48)
 
         layout.addWidget(self._nav_home)
+        layout.addWidget(self._nav_clean)
         layout.addWidget(self._nav_stats)
         layout.addWidget(self._nav_settings)
         
@@ -302,6 +310,9 @@ class MainWindow(QMainWindow):
         home_page = self._build_home_page()
         self._stack.addWidget(home_page)
 
+        self._limpeza = LimpezaWidget(self._controller)
+        self._stack.addWidget(self._limpeza)
+
         self._dashboard = DashboardWidget()
         self._stack.addWidget(self._dashboard)
 
@@ -313,19 +324,23 @@ class MainWindow(QMainWindow):
         
         # Reset navigation button styles
         self._nav_home.setObjectName("navBtn")
+        self._nav_clean.setObjectName("navBtn")
         self._nav_stats.setObjectName("navBtn")
         self._nav_settings.setObjectName("navBtn")
         
         if index == 0:
             self._nav_home.setObjectName("navBtnActive")
         elif index == 1:
+            self._nav_clean.setObjectName("navBtnActive")
+        elif index == 2:
             self._nav_stats.setObjectName("navBtnActive")
             self._dashboard.refresh()
-        elif index == 2:
+        elif index == 3:
             self._nav_settings.setObjectName("navBtnActive")
             self._settings.refresh()
             
         self._nav_home.setStyle(self._nav_home.style())
+        self._nav_clean.setStyle(self._nav_clean.style())
         self._nav_stats.setStyle(self._nav_stats.style())
         self._nav_settings.setStyle(self._nav_settings.style())
 

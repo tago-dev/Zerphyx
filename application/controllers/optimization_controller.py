@@ -1,6 +1,6 @@
 """Controller de aplicacao para fluxo de otimizacao."""
 
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from application.use_cases import (
     ActivateCompetitiveModeUseCase,
@@ -16,6 +16,7 @@ from infrastructure.adapters.windows import (
     ServiceAdapter,
     TimerAdapter,
     StartupAdapter,
+    WindowsCleanupAdapter,
 )
 from infrastructure.logging_and_config import GameProfileStore
 from infrastructure.logging_and_config.settings import OptimizationResult
@@ -38,9 +39,10 @@ class OptimizationController:
         self._restore_use_case = RestoreSystemUseCase(optimizer)
         self._analyze_use_case = AnalyzeEnvironmentUseCase(optimizer)
         
-        # Novas dependências para a Fase 2
+        # Novas dependências para a Fase 2 e Limpeza
         self._startup_adapter = StartupAdapter()
         self._profile_store = GameProfileStore()
+        self._cleanup_adapter = WindowsCleanupAdapter()
 
     @property
     def is_competitive_mode(self) -> bool:
@@ -103,4 +105,26 @@ class OptimizationController:
 
     def set_custom_profile_settings(self, settings: dict) -> None:
         self._profile_store.set_custom_profile_settings(settings)
+
+    # --- Métodos de Limpeza do Sistema ---
+
+    def clean_temp_files(self) -> Tuple[int, int]:
+        """Limpa os arquivos temporários do usuário e sistema."""
+        return self._cleanup_adapter.clean_temp_files()
+
+    def clean_prefetch(self) -> Tuple[int, int]:
+        """Limpa a pasta Prefetch do Windows."""
+        return self._cleanup_adapter.clean_prefetch()
+
+    def empty_recycle_bin(self) -> bool:
+        """Esvazia a lixeira do sistema."""
+        return self._cleanup_adapter.empty_recycle_bin()
+
+    def clean_windows_update_cache(self) -> Tuple[int, int]:
+        """Limpa o cache de downloads do Windows Update."""
+        return self._cleanup_adapter.clean_windows_update_cache()
+
+    def clean_thumbnail_cache(self) -> Tuple[int, int]:
+        """Limpa o cache de miniaturas do Windows Explorer."""
+        return self._cleanup_adapter.clean_thumbnail_cache()
 

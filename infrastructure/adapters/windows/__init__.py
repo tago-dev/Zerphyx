@@ -8,6 +8,7 @@ from .registry_adapter import RegistryAdapter
 from .service_adapter import ServiceAdapter
 from .timer_adapter import TimerAdapter
 from .startup_adapter import StartupAdapter
+from .cleanup_adapter import WindowsCleanupAdapter
 
 __all__ = [
     "AdminAdapter",
@@ -18,4 +19,5 @@ __all__ = [
     "ServiceAdapter",
     "TimerAdapter",
     "StartupAdapter",
+    "WindowsCleanupAdapter",
 ]
