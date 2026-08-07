@@ -13,6 +13,16 @@ venv/
 .venv/
 env/
 
+# C++ / CMake
+# `build/` above already covers the CMake binary dir (and compile_commands.json
+# inside it). CMakeUserPresets.json is per-developer by design and must not be
+# committed -- it would override the shared presets CI depends on.
+CMakeUserPresets.json
+*.obj
+*.lib
+*.pdb
+*.ilk
+
 # IDE
 .vscode/
 .idea/
