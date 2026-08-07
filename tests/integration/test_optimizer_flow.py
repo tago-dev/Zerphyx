@@ -7,6 +7,7 @@ OptimizationPolicyEngine) com apenas os ports externos mockados.
 import pytest
 from unittest.mock import MagicMock, patch
 
+from domain.ports.session_store_port import InMemorySessionStore
 from domain.services.optimizer import ZerphyxOptimizer
 from domain.entities.game_profile import GameProfile
 from infrastructure.logging_and_config.settings import OptimizationResult
@@ -33,16 +34,17 @@ def ports(mock_admin, mock_power, mock_process, mock_registry, mock_service, moc
 
 
 @pytest.fixture
-def optimizer(ports):
-    with patch("domain.services.optimizer.SessionStore"):
-        yield ZerphyxOptimizer(
-            admin_service=ports["admin"],
-            power_manager=ports["power"],
-            process_service=ports["process"],
-            registry_service=ports["registry"],
-            windows_service=ports["service"],
-            timer_service=ports["timer"],
-        )
+def optimizer(ports, safety_validator):
+    return ZerphyxOptimizer(
+        admin_service=ports["admin"],
+        power_manager=ports["power"],
+        process_service=ports["process"],
+        registry_service=ports["registry"],
+        windows_service=ports["service"],
+        timer_service=ports["timer"],
+        safety_validator=safety_validator,
+        session_store=InMemorySessionStore(),
+    )
 
 
 def _setup_game(ports, pid=1234, name="cs2.exe", game="Counter-Strike 2"):

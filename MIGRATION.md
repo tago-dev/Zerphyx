@@ -24,9 +24,14 @@ v1 stays runnable and shippable until phase 4 completes.
 
 ---
 
-## Phase 0 — Freeze the contract (1 week)
+## Phase 0 — Freeze the contract ✅ COMPLETE
 
 The single most valuable week. Nothing is written in C++ yet.
+
+> **Status:** done. 187 tests green (162 ported + 25 new architecture
+> guards). Domain imports zero infrastructure. Policy table canonical in
+> `policy/policy.toml`. Audit in `docs/POLICY_AUDIT.md` — 4 tweaks found
+> to be verified no-ops, 1 undocumented. Behavior unchanged.
 
 1. **Extract the policy spec.** Everything hardcoded in
    `infrastructure/logging_and_config/settings.py` — the 7 registry tweaks,
@@ -54,9 +59,31 @@ The single most valuable week. Nothing is written in C++ yet.
 
 ---
 
-## Phase 1 — Core + fakes (2 weeks)
+## Phase 1 — Core + fakes ✅ COMPLETE
 
 Pure C++20. **No Win32. No Qt. No I/O.**
+
+> **Status:** done. 44 Catch2 test cases / 155 assertions green, compiled
+> with `/W4 /WX /permissive-`. `zerphyx-core` links nothing — asserted at
+> configure time by a guard in the root `CMakeLists.txt`.
+>
+> Two design changes from the original plan, both recorded in
+> `ARCHITECTURE.md`: `Mutation::target` is UTF-8 `std::string` rather than
+> `std::wstring`, and all five mutation kinds share one `IMutationAdapter`
+> interface instead of five ad-hoc ports.
+>
+> The exhaustive journal-failure sweep found two real defects in
+> `Transaction` on its first run — a silently discarded `mark(Verified)`
+> result, and a commit failure that reported failure while leaving the
+> system modified. Both fixed, both now regression-guarded.
+>
+> **Linux build:** wired into CI (`.github/workflows/ci.yml`, job
+> `core-linux`) but never executed locally — no Linux toolchain, no WSL, no
+> Docker on the development machine. Until that job runs green on a push,
+> "platform-free" rests on the absence of platform includes and the empty
+> link list, not on an actual compile. The Linux job also applies
+> `-Wconversion`, `-Wold-style-cast` and `-Wshadow`, which MSVC does not
+> check — expect it to surface something on first run.
 
 - All 9 ports as abstract classes
 - `Mutation`, `OptimizationSession`, `GameProfile`, `ActionResult`

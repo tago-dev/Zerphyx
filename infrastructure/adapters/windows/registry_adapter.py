@@ -4,7 +4,11 @@ import winreg
 from typing import Any
 
 from infrastructure.logging_and_config import get_logger
-from infrastructure.logging_and_config.settings import OptimizationResult, REGISTRY_TWEAKS
+from infrastructure.logging_and_config.settings import (
+    NAGLE_TWEAKS,
+    OptimizationResult,
+    REGISTRY_TWEAKS,
+)
 
 _HIVES = {
     "HKEY_LOCAL_MACHINE": winreg.HKEY_LOCAL_MACHINE,
@@ -17,9 +21,12 @@ _VALUE_TYPES = {
 }
 
 _NAGLE_BASE = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
-_NAGLE_VALUES = (
-    ("TcpAckFrequency", 1, winreg.REG_DWORD),
-    ("TCPNoDelay", 1, winreg.REG_DWORD),
+
+# Derivado de policy.toml (`per_adapter = true`) em vez de hardcoded, para
+# que a tabela canonica seja de fato a unica fonte de verdade.
+_NAGLE_VALUES = tuple(
+    (tweak.value_name, tweak.value, _VALUE_TYPES[tweak.value_type])
+    for tweak in NAGLE_TWEAKS
 )
 
 
@@ -205,7 +212,12 @@ class RegistryAdapter:
     def apply_competitive_tweaks(self) -> list[OptimizationResult]:
         results: list[OptimizationResult] = []
 
-        for hive_name, sub_key, value_name, new_value, value_type in REGISTRY_TWEAKS:
+        for tweak in REGISTRY_TWEAKS:
+            hive_name = tweak.hive
+            sub_key = tweak.sub_key
+            value_name = tweak.value_name
+            new_value = tweak.value
+            value_type = tweak.value_type
             key_id = self._make_key(hive_name, sub_key, value_name)
             hive = _HIVES[hive_name]
             reg_type = _VALUE_TYPES[value_type]
@@ -334,7 +346,11 @@ class RegistryAdapter:
 
     def snapshot_state(self) -> dict[str, object]:
         values: dict[str, dict[str, Any]] = {}
-        for hive_name, sub_key, value_name, _new_value, value_type in REGISTRY_TWEAKS:
+        for tweak in REGISTRY_TWEAKS:
+            hive_name = tweak.hive
+            sub_key = tweak.sub_key
+            value_name = tweak.value_name
+            value_type = tweak.value_type
             key_id = self._make_key(hive_name, sub_key, value_name)
             hive = _HIVES[hive_name]
             reg_type = _VALUE_TYPES[value_type]

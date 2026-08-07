@@ -1,0 +1,220 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A queued run of an obsolete commit is wasted signal.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # The portability proof.
+  #
+  # This job is not a nice-to-have. ARCHITECTURE.md claims zerphyx-core has no
+  # platform dependency; building it on Linux, with a different compiler and a
+  # stricter warning set (-Wconversion, -Wold-style-cast, -Wshadow, all as
+  # errors), is what turns that claim into a fact. If someone adds <windows.h>
+  # to the core, this is what catches it.
+  # ---------------------------------------------------------------------------
+  core-linux:
+    name: core (Linux / GCC) — portability proof
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Toolchain versions
+        run: |
+          cmake --version
+          g++ --version
+          ninja --version
+
+      - name: Cache Catch2
+        uses: actions/cache@v4
+        with:
+          path: build/linux-core/_deps
+          key: catch2-linux-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      # cmake_minimum_required(3.28) in CMakeLists.txt fails loudly here if the
+      # runner image ever regresses, so no separate version check is needed.
+      - name: Configure
+        run: cmake --preset linux-core
+
+      - name: Build
+        run: cmake --build --preset linux-core
+
+      - name: Test
+        run: ctest --preset unit-linux
+
+  # ---------------------------------------------------------------------------
+  # The shipping target.
+  # ---------------------------------------------------------------------------
+  core-windows:
+    name: core (Windows / MSVC)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Catch2
+        uses: actions/cache@v4
+        with:
+          path: build/windows-debug/_deps
+          key: catch2-windows-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      # Configure, build and test run inside a single step.
+      #
+      # The alternative -- entering the dev shell once and persisting its
+      # environment to $GITHUB_ENV -- is fragile: that file is line-oriented,
+      # and any multi-line environment variable silently corrupts it. Keeping
+      # the dev shell inside one step sidesteps the problem entirely.
+      #
+      # No third-party action is used to set up MSVC. For a project whose
+      # service verifies Authenticode signatures before trusting a client,
+      # keeping CI to first-party actions is worth a few extra lines.
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) {
+              throw "vswhere.exe not found at $vswhere"
+          }
+
+          $vsPath = & $vswhere -latest -products * `
+              -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+              -property installationPath
+          if (-not $vsPath) { throw "No MSVC x64 toolset found on this runner" }
+          Write-Host "Visual Studio: $vsPath"
+
+          $devShell = Join-Path $vsPath 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll'
+          if (-not (Test-Path $devShell)) { throw "DevShell module not found at $devShell" }
+
+          Import-Module $devShell
+
+          # Enter-VsDevShell shells out to VsDevCmd.bat, which emits a benign
+          # "'vswhere.exe' is not recognized" on stderr because vswhere is not
+          # on the PATH it builds internally. Harmless -- but Actions runs pwsh
+          # with $ErrorActionPreference = 'Stop', where that stray stderr can
+          # abort the step. Relax it just for this call; the real check is
+          # whether cl.exe ends up on PATH, which is asserted below.
+          $previousPreference = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          Enter-VsDevShell -VsInstallPath $vsPath `
+              -DevCmdArguments '-arch=x64 -host_arch=x64' -SkipAutomaticLocation
+          $ErrorActionPreference = $previousPreference
+
+          Set-Location $env:GITHUB_WORKSPACE
+
+          # Prove the toolchain is really wired up before trusting a build that
+          # might otherwise succeed from a stale CMake cache.
+          $cl = Get-Command cl.exe -ErrorAction SilentlyContinue
+          if (-not $cl) { throw "cl.exe is not on PATH after Enter-VsDevShell" }
+          Write-Host "Compiler: $($cl.Source)"
+
+          cmake --preset windows-debug
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+
+          cmake --build --preset windows-debug
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+          ctest --preset unit
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+  # ---------------------------------------------------------------------------
+  # v1 must stay green until phase 4.
+  #
+  # MIGRATION.md keeps the Python app shippable through the port, and the
+  # Python suite is the behavioural specification the C++ core is validated
+  # against. A red suite here means the spec moved.
+  # ---------------------------------------------------------------------------
+  v1-python:
+    name: v1 (Python) — behavioural spec
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  # ---------------------------------------------------------------------------
+  # Architecture invariants: cheap to check, expensive to lose.
+  # ---------------------------------------------------------------------------
+  architecture:
+    name: architecture invariants
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The Python domain must not import infrastructure. Same AST check that
+      # runs in the unit suite, isolated here so a violation is reported as an
+      # architecture failure rather than an ordinary test failure.
+      - name: Python domain purity
+        run: |
+          pip install pytest
+          python -m pytest tests/unit/domain/test_domain_purity.py -q
+
+      - name: C++ core has no platform includes
+        run: |
+          if grep -rnE '#include *<(windows|winreg|psapi|shlobj|winsvc|powrprof)' src/core; then
+              echo "::error::zerphyx-core included a platform header (see ARCHITECTURE.md)"
+              exit 1
+          fi
+          echo "core is free of platform includes"
+
+      # zerphyx-core links nothing. The root CMakeLists asserts this at
+      # configure time, so a violation already fails the build -- checking it
+      # here gives a clearer message than a CMake FATAL_ERROR buried in a log.
+      - name: C++ core links nothing
+        run: |
+          if grep -nE '^\s*target_link_libraries' src/core/CMakeLists.txt; then
+              echo "::error::zerphyx-core must not link any library (see ARCHITECTURE.md)"
+              exit 1
+          fi
+          echo "core links nothing"
+
+      # docs/POLICY_AUDIT.md found four verified no-ops and one undocumented
+      # tweak in v1. This keeps new tweaks from being added without a decision.
+      - name: Policy provenance is complete
+        run: |
+          python - <<'EOF'
+          import pathlib
+          import sys
+          import tomllib
+
+          policy = tomllib.loads(
+              pathlib.Path("policy/policy.toml").read_text(encoding="utf-8")
+          )
+          tweaks = policy.get("registry_tweaks", [])
+          missing = [
+              t.get("value_name", f"#{i}")
+              for i, t in enumerate(tweaks)
+              if not t.get("provenance")
+          ]
+          if missing:
+              print(f"::error::registry tweaks without provenance: {missing}")
+              sys.exit(1)
+          print(f"all {len(tweaks)} tweaks carry provenance")
+          EOF

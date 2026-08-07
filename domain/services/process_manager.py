@@ -3,16 +3,20 @@
 from typing import Optional
 
 from domain.ports import ProcessPort
-from infrastructure.logging_and_config.settings import OptimizationResult
-from infrastructure.logging_and_config import get_logger
+from domain.ports.logger_port import LoggerPort, NullLogger
+from domain.entities.action_result import OptimizationResult
 
 
 class ProcessManager:
     """Orquestra deteccao de jogo e otimizacao de prioridade."""
 
-    def __init__(self, process_service: ProcessPort) -> None:
+    def __init__(
+        self,
+        process_service: ProcessPort,
+        logger: LoggerPort | None = None,
+    ) -> None:
         self._service = process_service
-        self._logger = get_logger()
+        self._logger = logger or NullLogger()
         self._optimized_pid: Optional[int] = None
         self._optimized_game: Optional[str] = None
 

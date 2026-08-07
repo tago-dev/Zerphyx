@@ -169,3 +169,14 @@ class ProcessAdapter:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
         return priorities
+
+    def is_process_alive(self, pid: int) -> bool:
+        """True se o PID ainda corresponde a um processo em execucao.
+
+        Implementa `ProcessPort.is_process_alive`. Existe para que o
+        dominio possa checar liveness sem importar psutil.
+        """
+        try:
+            return psutil.pid_exists(pid)
+        except Exception:
+            return False

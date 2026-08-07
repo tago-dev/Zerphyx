@@ -3,7 +3,8 @@
 import pytest
 from unittest.mock import MagicMock
 
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.services.safety_validator import SafetyValidator
+from infrastructure.logging_and_config.settings import POLICY, OptimizationResult
 
 
 # ---------------------------------------------------------------------------
@@ -21,6 +22,17 @@ def fail(action: str = "test", message: str = "fail") -> OptimizationResult:
 # ---------------------------------------------------------------------------
 # Mock ports
 # ---------------------------------------------------------------------------
+
+@pytest.fixture
+def safety_validator():
+    """Validador construido a partir da policy.toml realmente enviada.
+
+    Antes o SafetyValidator lia a policy de um global de infraestrutura.
+    Agora ela e injetada, entao os testes exercitam a tabela real em vez
+    de um default implicito.
+    """
+    return SafetyValidator.from_policy(POLICY)
+
 
 @pytest.fixture
 def mock_admin():
@@ -56,6 +68,7 @@ def mock_process():
     )
     port.restore_all_priorities.return_value = [ok("priority_restore", "Restored")]
     port.snapshot_priorities.return_value = {}
+    port.is_process_alive.return_value = True
     return port
 
 

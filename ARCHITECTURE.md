@@ -266,17 +266,50 @@ enum class MutationKind : uint16_t {
 
 struct Mutation {
     MutationKind          kind;
-    std::wstring          target;          // GUID | "HKLM\\...\\ValueName" | svc name | pid
+    std::string           target;          // UTF-8: GUID | "HKLM\\...\\ValueName" | svc | pid
     MutationValue         before;          // captured pre-state
     MutationValue         after;           // intended post-state
     bool                  existed_before;  // distinguishes "restore" from "delete"
-    MutationStatus        status;          // Planned|Applied|Verified|Reverted|Failed
+    MutationStatus        status;          // Planned|Captured|Applied|Verified|Reverted|Failed
 };
 ```
 
 There is no other way to change the system. A code path that mutates
 without producing a `Mutation` cannot be journaled, cannot be rolled back,
 and does not ship.
+
+`target` is UTF-8 `std::string`, not `std::wstring`. `wchar_t` is 16-bit on
+Windows and 32-bit elsewhere, so a wide string in the domain would quietly
+tie the core to one platform's encoding — defeating the Linux build that
+proves the core is platform-free. `zerphyx-platform` converts to UTF-16 at
+the Win32 boundary; the core never sees a wide string.
+
+## One uniform adapter interface
+
+Every mutation kind is executed through a single contract, rather than five
+ports with ad-hoc methods:
+
+```cpp
+struct IMutationAdapter {
+    virtual MutationKind kind() const = 0;
+    virtual ActionResult capture(Mutation&) = 0;      // read-only
+    virtual ActionResult apply(const Mutation&) = 0;
+    virtual ActionResult verify(const Mutation&) = 0;
+    virtual ActionResult revert(const Mutation&) = 0;
+};
+```
+
+This is what makes `Transaction` generic. In v1 each port had its own
+`set_high_performance` / `apply_competitive_tweaks` / `set_high_priority`,
+and every caller re-implemented its own capture-apply-rollback sequence — so
+rollback logic existed five times, slightly differently each time.
+
+Here it exists once. Adding a new kind of system change means implementing
+this interface; journaling, ordering, verification and rollback come for free
+and cannot be accidentally skipped.
+
+Read-only queries (`IProcessQuery`, `IPrivilege`) stay separate: they change
+nothing, so they need no journaling, no rollback and no privilege.
 
 ## `Transaction` — six phases
 
@@ -293,7 +326,26 @@ and does not ship.
 Failure at any point in 4 or 5 triggers `rollback()`: walk the journal
 backward, revert every mutation marked `Applied`, mark each `Reverted`.
 
+A failure at 6 also rolls back. Reporting failure while leaving the system
+modified would break the guarantee: the user is told it failed, but every
+mutation stays in place until the next service start replays the uncommitted
+journal. Rolling back immediately keeps the promise, and the uncommitted
+journal replay then finds everything already `Reverted` and does nothing.
+
 **No partial application is ever left in place.**
+
+### The one survivable journal failure
+
+`mark(Verified)` is the single journal write that may fail without aborting.
+The journal stays at `Applied`, so a crash immediately afterward causes
+recovery to revert a mutation that was in fact fine — pessimistic, but
+correct. Aborting instead would roll back a fully applied and verified
+optimization for no safety gain.
+
+It is logged, never silently discarded: a journal that cannot write here will
+usually fail to commit too, and that *is* fatal.
+
+Every other journal write failure aborts the transaction.
 
 ## Crash recovery
 

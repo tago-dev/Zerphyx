@@ -3,6 +3,7 @@
 import pytest
 from unittest.mock import MagicMock, patch
 
+from domain.ports.session_store_port import InMemorySessionStore
 from domain.services.optimizer import ZerphyxOptimizer
 from domain.entities.game_profile import GameProfile
 from infrastructure.logging_and_config.settings import OptimizationResult
@@ -17,16 +18,20 @@ def _fail(action="test", message="fail"):
 
 
 @pytest.fixture
-def optimizer(mock_admin, mock_power, mock_process, mock_registry, mock_service, mock_timer):
-    with patch("domain.services.optimizer.SessionStore"):
-        yield ZerphyxOptimizer(
-            admin_service=mock_admin,
-            power_manager=mock_power,
-            process_service=mock_process,
-            registry_service=mock_registry,
-            windows_service=mock_service,
-            timer_service=mock_timer,
-        )
+def optimizer(
+    mock_admin, mock_power, mock_process, mock_registry, mock_service,
+    mock_timer, safety_validator,
+):
+    return ZerphyxOptimizer(
+        admin_service=mock_admin,
+        power_manager=mock_power,
+        process_service=mock_process,
+        registry_service=mock_registry,
+        windows_service=mock_service,
+        timer_service=mock_timer,
+        safety_validator=safety_validator,
+        session_store=InMemorySessionStore(),
+    )
 
 
 @pytest.fixture
@@ -288,25 +293,23 @@ class TestDynamicProcessWatcherIntegration:
         result = optimizer.check_and_optimize_running_game()
         assert result is None
 
-    @patch("psutil.pid_exists")
     def test_check_and_optimize_running_game_when_already_optimized_and_alive(
-        self, mock_pid_exists, optimizer, mock_process
+        self, optimizer, mock_process
     ):
         optimizer._state.is_competitive_mode = True
         optimizer._state.optimized_process_pid = 1234
-        mock_pid_exists.return_value = True
+        mock_process.is_process_alive.return_value = True
 
         result = optimizer.check_and_optimize_running_game()
         assert result is None
-        mock_pid_exists.assert_called_with(1234)
+        mock_process.is_process_alive.assert_called_with(1234)
 
-    @patch("psutil.pid_exists")
     def test_check_and_optimize_running_game_when_optimized_but_dead(
-        self, mock_pid_exists, optimizer, mock_process
+        self, optimizer, mock_process
     ):
         optimizer._state.is_competitive_mode = True
         optimizer._state.optimized_process_pid = 1234
-        mock_pid_exists.return_value = False
+        mock_process.is_process_alive.return_value = False
         mock_process.original_priorities = {}
 
         fake_proc = MagicMock()

@@ -2,7 +2,7 @@
 
 from typing import Any, Protocol
 
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.entities.action_result import OptimizationResult
 
 
 class ProcessPort(Protocol):
@@ -28,4 +28,8 @@ class ProcessPort(Protocol):
         ...
 
     def snapshot_priorities(self) -> dict[int, int]:
+        ...
+
+    def is_process_alive(self, pid: int) -> bool:
+        """True se o PID ainda corresponde a um processo em execucao."""
         ...

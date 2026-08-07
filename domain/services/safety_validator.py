@@ -10,12 +10,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from infrastructure.logging_and_config.settings import (
-    COMPETITIVE_TUNABLE_SERVICES,
-    CRITICAL_SERVICES,
-    REGISTRY_TWEAKS,
-    OptimizationResult,
-)
+from domain.entities.action_result import OptimizationResult
+from domain.entities.policy_table import PolicyTable
 
 
 FORBIDDEN_REGISTRY_FRAGMENTS: tuple[str, ...] = (
@@ -38,14 +34,39 @@ class SafetyValidator:
     por injecao para facilitar teste e extensao (plugins).
     """
 
+    @classmethod
+    def from_policy(
+        cls,
+        policy: PolicyTable,
+        *,
+        forbidden_registry_fragments: Iterable[str] = FORBIDDEN_REGISTRY_FRAGMENTS,
+    ) -> "SafetyValidator":
+        """Constroi o validador a partir da tabela de politica canonica.
+
+        Este e o caminho de producao. `OptimizationController` usa este
+        metodo com a politica carregada de `policy.toml`.
+        """
+        return cls(
+            critical_services=policy.critical_services,
+            competitive_services=policy.competitive_tunable_services,
+            registry_tweaks=policy.registry_tweaks,
+            forbidden_registry_fragments=forbidden_registry_fragments,
+        )
+
     def __init__(
         self,
         *,
-        critical_services: Iterable[str] = CRITICAL_SERVICES,
-        competitive_services: Iterable[str] = COMPETITIVE_TUNABLE_SERVICES,
-        registry_tweaks: Iterable[tuple] = REGISTRY_TWEAKS,
+        critical_services: Iterable[str],
+        competitive_services: Iterable[str],
+        registry_tweaks: Iterable[tuple],
         forbidden_registry_fragments: Iterable[str] = FORBIDDEN_REGISTRY_FRAGMENTS,
     ) -> None:
+        """Os tres conjuntos sao OBRIGATORIOS de proposito.
+
+        Se tivessem default vazio, `SafetyValidator()` validaria nada e
+        aprovaria tudo — um fail-open exatamente onde o projeto menos
+        pode ter um. Ver ARCHITECTURE.md, Safety Model.
+        """
         self._critical_services = frozenset(s.lower() for s in critical_services)
         self._competitive_services = tuple(competitive_services)
         self._registry_tweaks = tuple(registry_tweaks)

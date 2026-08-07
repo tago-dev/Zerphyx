@@ -1,6 +1,6 @@
 """Politicas de decisao para o fluxo de otimizacao."""
 
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.entities.action_result import OptimizationResult
 
 
 class OptimizationPolicyEngine:

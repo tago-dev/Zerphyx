@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.entities.action_result import OptimizationResult
 
 
 class PowerPort(Protocol):

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.entities.action_result import OptimizationResult
 
 
 @dataclass

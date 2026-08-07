@@ -284,7 +284,9 @@ class _CompareCard(QWidget):
         reg_snap = snapshot.get("registry_snapshot", {})
         reg_values: dict[str, Any] = reg_snap.get("values", {}) if isinstance(reg_snap, dict) else {}
 
-        for hive, sub_key, value_name, new_val, _ in REGISTRY_TWEAKS:
+        for tweak in REGISTRY_TWEAKS:
+            hive, sub_key, value_name = tweak.hive, tweak.sub_key, tweak.value_name
+            new_val = tweak.value
             key_id = f"{hive}|{sub_key}|{value_name}"
             entry = reg_values.get(key_id, {})
             if isinstance(entry, dict):

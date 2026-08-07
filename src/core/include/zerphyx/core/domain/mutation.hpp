@@ -1,0 +1,99 @@
+// The single unit of system change.
+//
+// Every change Zerphyx makes -- power plan, registry, service, priority,
+// timer -- is a Mutation. There is no other path. Code that mutates the
+// system without producing one cannot be journaled and cannot be rolled
+// back after a crash, so it does not ship. See CONTRIBUTING.md.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace zerphyx::core {
+
+enum class MutationKind : std::uint16_t {
+    PowerPlan = 1,
+    RegistryValue = 2,
+    ServiceStartType = 3,
+    ProcessPriority = 4,
+    TimerResolution = 5,
+};
+
+// Values cross the port boundary as this variant -- never as HKEY, DWORD or
+// any other Win32 type. That constraint is what keeps the core compiling on
+// Linux, which is how we prove it is genuinely platform-free.
+//
+// `monostate` means "absent": the registry value did not exist before, the
+// service had no configured start type. It is distinct from an empty string.
+using MutationValue = std::variant<
+    std::monostate,
+    std::uint32_t,
+    std::string,
+    std::vector<std::string>>;
+
+enum class MutationStatus : std::uint16_t {
+    Planned = 0,   // intent decided, `before` not yet read
+    Captured = 1,  // `before` read from the live system; nothing changed yet
+    Applied = 2,   // written to the system
+    Verified = 3,  // read back and matches `after`
+    Reverted = 4,  // rolled back to `before`
+    Failed = 5,    // apply or verify failed
+};
+
+[[nodiscard]] constexpr const char* to_string(MutationKind kind) noexcept {
+    switch (kind) {
+        case MutationKind::PowerPlan:        return "power_plan";
+        case MutationKind::RegistryValue:    return "registry_value";
+        case MutationKind::ServiceStartType: return "service_start_type";
+        case MutationKind::ProcessPriority:  return "process_priority";
+        case MutationKind::TimerResolution:  return "timer_resolution";
+    }
+    return "unknown";
+}
+
+[[nodiscard]] constexpr const char* to_string(MutationStatus status) noexcept {
+    switch (status) {
+        case MutationStatus::Planned:  return "planned";
+        case MutationStatus::Captured: return "captured";
+        case MutationStatus::Applied:  return "applied";
+        case MutationStatus::Verified: return "verified";
+        case MutationStatus::Reverted: return "reverted";
+        case MutationStatus::Failed:   return "failed";
+    }
+    return "unknown";
+}
+
+[[nodiscard]] std::string describe(const MutationValue& value);
+
+struct Mutation {
+    MutationKind kind{};
+
+    // UTF-8. Power plan GUID, "HKLM\\...\\ValueName", service name, or PID.
+    // The platform layer converts to UTF-16 at the Win32 boundary; the core
+    // never sees a wide string.
+    std::string target;
+
+    MutationValue before{};  // captured pre-state -- never assumed
+    MutationValue after{};   // intended post-state
+
+    // Distinguishes "restore to X" from "delete". Reverting a value that did
+    // not exist means removing it, not writing a default -- getting this
+    // wrong leaves debris that looks like a successful rollback.
+    bool existed_before{false};
+
+    MutationStatus status{MutationStatus::Planned};
+
+    [[nodiscard]] bool is_applied() const noexcept {
+        return status == MutationStatus::Applied || status == MutationStatus::Verified;
+    }
+
+    // True when applying would not change anything. The policy engine still
+    // emits these so the journal records that the state was inspected.
+    [[nodiscard]] bool is_noop() const noexcept {
+        return status != MutationStatus::Planned && existed_before && before == after;
+    }
+};
+
+}  // namespace zerphyx::core

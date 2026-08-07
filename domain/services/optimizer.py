@@ -12,11 +12,12 @@ from domain.ports import (
     ServicePort,
     TimerPort,
 )
+from domain.entities.action_result import OptimizationResult
+from domain.ports.logger_port import LoggerPort, NullLogger
+from domain.ports.session_store_port import InMemorySessionStore, SessionStorePort
 from domain.services.optimization_policy_engine import OptimizationPolicyEngine
 from domain.services.process_manager import ProcessManager
 from domain.services.safety_validator import SafetyValidator
-from infrastructure.logging_and_config import SessionStore, get_logger
-from infrastructure.logging_and_config.settings import OptimizationResult
 
 
 class ZerphyxOptimizer:
@@ -30,10 +31,23 @@ class ZerphyxOptimizer:
         registry_service: RegistryPort,
         windows_service: ServicePort,
         timer_service: TimerPort,
-        safety_validator: SafetyValidator | None = None,
+        safety_validator: SafetyValidator,
+        logger: LoggerPort | None = None,
+        session_store: SessionStorePort | None = None,
     ) -> None:
-        self._logger = get_logger()
-        self._session_store = SessionStore()
+        """`safety_validator` e obrigatorio.
+
+        Antes ele era opcional e caia num `SafetyValidator()` default.
+        Com a politica fora do dominio esse default validaria nada, entao
+        a injecao passou a ser explicita — nao ha caminho fail-open.
+
+        `logger` e `session_store` aceitam None e caem em implementacoes
+        inertes/volateis para permitir construir o dominio em teste sem
+        tocar em disco. O wiring de producao (`OptimizationController`)
+        injeta os adapters reais.
+        """
+        self._logger = logger or NullLogger()
+        self._session_store = session_store or InMemorySessionStore()
         self._state = OptimizationState()
         self._admin_service = admin_service
         self._power_manager = power_manager
@@ -41,9 +55,9 @@ class ZerphyxOptimizer:
         self._registry_service = registry_service
         self._windows_service = windows_service
         self._timer_service = timer_service
-        self._process_manager = ProcessManager(self._process_service)
+        self._process_manager = ProcessManager(self._process_service, self._logger)
         self._policy = OptimizationPolicyEngine()
-        self._safety_validator = safety_validator or SafetyValidator()
+        self._safety_validator = safety_validator
         self._current_session_id: str | None = None
         self._global_profile: GameProfile | None = None
 
@@ -427,11 +441,13 @@ class ZerphyxOptimizer:
         if not self._state.is_competitive_mode:
             return None
 
-        # Se ja temos um processo otimizado, verifica se ele ainda esta ativo
+        # Se ja temos um processo otimizado, verifica se ele ainda esta ativo.
+        # A checagem passa pela porta: o dominio nao conhece psutil.
         if self._state.optimized_process_pid:
-            import psutil
             try:
-                if not psutil.pid_exists(self._state.optimized_process_pid):
+                if not self._process_service.is_process_alive(
+                    self._state.optimized_process_pid
+                ):
                     pid = self._state.optimized_process_pid
                     self.handle_game_stopped("", pid)
                 else:
