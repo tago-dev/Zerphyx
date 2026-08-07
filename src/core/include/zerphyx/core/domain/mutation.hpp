@@ -19,7 +19,22 @@ enum class MutationKind : std::uint16_t {
     ServiceStartType = 3,
     ProcessPriority = 4,
     TimerResolution = 5,
+
+    // Stopping a service and changing its start type are two different
+    // changes with two different pre-states, so they are two mutations.
+    //
+    // Packing both into one (a {start_type, was_running} tuple) was the
+    // obvious shortcut and the wrong one: it would need a stringly-typed
+    // value, and it would hide the fact that changing only the start type
+    // leaves a running service running -- an "optimization" the UI reports
+    // as applied but which does nothing until the next reboot.
+    ServiceRunState = 6,
 };
+
+// Highest valid enumerator. The journal decoder validates against this, so
+// adding a kind without updating it makes old journals reject new records
+// rather than silently misread them.
+inline constexpr std::uint16_t kMaxMutationKind = 6;
 
 // Values cross the port boundary as this variant -- never as HKEY, DWORD or
 // any other Win32 type. That constraint is what keeps the core compiling on
@@ -49,6 +64,7 @@ enum class MutationStatus : std::uint16_t {
         case MutationKind::ServiceStartType: return "service_start_type";
         case MutationKind::ProcessPriority:  return "process_priority";
         case MutationKind::TimerResolution:  return "timer_resolution";
+        case MutationKind::ServiceRunState:  return "service_run_state";
     }
     return "unknown";
 }

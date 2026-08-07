@@ -6,6 +6,7 @@
 
 add_library(zerphyx-core STATIC
     src/domain.cpp
+    src/journal_codec.cpp
     src/policy_engine.cpp
     src/safety_validator.cpp
     src/transaction.cpp

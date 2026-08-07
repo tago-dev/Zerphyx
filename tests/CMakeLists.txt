@@ -24,6 +24,7 @@ FetchContent_MakeAvailable(Catch2)
 set_target_properties(Catch2 Catch2WithMain PROPERTIES SYSTEM TRUE)
 
 add_executable(zerphyx-unit-tests
+    unit/test_journal_codec.cpp
     unit/test_policy_engine.cpp
     unit/test_safety_validator.cpp
     unit/test_transaction.cpp
@@ -44,4 +45,34 @@ zerphyx_set_warnings(zerphyx-unit-tests)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 include(Catch)
-catch_discover_tests(zerphyx-unit-tests)
+catch_discover_tests(zerphyx-unit-tests
+    PROPERTIES LABELS "unit"
+)
+
+#-------------------------------------------------------------------------------
+# Platform tier
+#-------------------------------------------------------------------------------
+# Exercises real Win32 APIs and a real disk. Windows only, and labelled so it
+# can be excluded: `ctest -L unit` runs the portable tier alone.
+#
+# These tests write only to a scratch directory under the OS temp dir. They
+# must never touch %ProgramData%\Zerphyx -- a test run that deleted a live
+# session's journal would destroy the ability to roll that session back.
+if(WIN32)
+    add_executable(zerphyx-platform-tests
+        platform/test_adapters.cpp
+        platform/test_file_journal.cpp
+        platform/test_service_adapter.cpp
+    )
+
+    target_link_libraries(zerphyx-platform-tests PRIVATE
+        zerphyx-platform
+        Catch2::Catch2WithMain
+    )
+
+    zerphyx_set_warnings(zerphyx-platform-tests)
+
+    catch_discover_tests(zerphyx-platform-tests
+        PROPERTIES LABELS "platform"
+    )
+endif()

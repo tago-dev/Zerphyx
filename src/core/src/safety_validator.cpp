@@ -108,10 +108,15 @@ ActionResult SafetyValidator::validate_plan(const std::vector<Mutation>& plan) c
     for (const auto& mutation : plan) {
         const std::string target = to_lower(mutation.target);
 
-        if (mutation.kind == MutationKind::ServiceStartType &&
-            critical_services_.contains(target)) {
-            violations.push_back("planned mutation targets critical service '" +
-                                 mutation.target + "'");
+        // Both service mutation kinds, not just the start type. Stopping a
+        // critical service is every bit as dangerous as disabling it, and
+        // checking only one of them would leave the other unguarded.
+        const bool targets_service = mutation.kind == MutationKind::ServiceStartType ||
+                                     mutation.kind == MutationKind::ServiceRunState;
+        if (targets_service && critical_services_.contains(target)) {
+            violations.push_back("planned mutation (" +
+                                 std::string{to_string(mutation.kind)} +
+                                 ") targets critical service '" + mutation.target + "'");
             continue;
         }
 

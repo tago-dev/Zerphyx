@@ -83,6 +83,27 @@ TEST_CASE("a planned mutation against a critical service is rejected",
     REQUIRE(result.message().find("vgk") != std::string::npos);
 }
 
+TEST_CASE("stopping a critical service is rejected, not just disabling it",
+          "[safety][plan]") {
+    // Regression guard. When ServiceRunState was introduced, validate_plan
+    // only checked ServiceStartType -- so a plan that stopped WinDefend
+    // without touching its start type would have sailed through.
+    const SafetyValidator validator{{"WinDefend", "vgk"}, {}, {}};
+
+    std::vector<Mutation> plan;
+    Mutation stop;
+    stop.kind = MutationKind::ServiceRunState;
+    stop.target = "WinDefend";
+    stop.after = std::string{"stopped"};
+    plan.push_back(stop);
+
+    const ActionResult result = validator.validate_plan(plan);
+
+    REQUIRE_FALSE(result.success());
+    REQUIRE(result.message().find("WinDefend") != std::string::npos);
+    REQUIRE(result.message().find("service_run_state") != std::string::npos);
+}
+
 TEST_CASE("a planned registry mutation against a forbidden path is rejected",
           "[safety][plan]") {
     const SafetyValidator validator{{}, {}, {}};

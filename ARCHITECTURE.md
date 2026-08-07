@@ -262,6 +262,7 @@ enum class MutationKind : uint16_t {
     ServiceStartType = 3,
     ProcessPriority = 4,
     TimerResolution = 5,
+    ServiceRunState = 6,
 };
 
 struct Mutation {
@@ -310,6 +311,28 @@ and cannot be accidentally skipped.
 
 Read-only queries (`IProcessQuery`, `IPrivilege`) stay separate: they change
 nothing, so they need no journaling, no rollback and no privilege.
+
+### Why services produce two mutations
+
+Disabling a service and stopping it are two changes with two pre-states, so
+the policy engine emits `ServiceRunState` then `ServiceStartType` for each.
+
+The tempting shortcut — one mutation carrying a `{start_type, was_running}`
+pair — needs a stringly-typed value and, worse, hides a real defect: changing
+only the start type leaves a running service running. That is an
+"optimization" the UI reports as applied which does nothing until the next
+reboot, the same trap `NetworkThrottlingIndex` falls into (see
+`docs/POLICY_AUDIT.md`).
+
+Two mutations also make rollback order fall out for free. Reverting walks
+backward, giving *restore start type, then restart* — the only sequence that
+works, since a service still marked `SERVICE_DISABLED` refuses to start.
+
+Adding a mutation kind carries one obligation that is easy to miss:
+`SafetyValidator::validate_plan` must learn about it. When `ServiceRunState`
+was introduced, the validator still checked only `ServiceStartType`, so a
+plan that *stopped* a critical service would have passed. There is now a
+regression test for exactly that.
 
 ## `Transaction` — six phases
 
@@ -372,13 +395,41 @@ bit-identical to pre-transaction. This runs in CI on a VM snapshot.
 `%ProgramData%\Zerphyx\journal\<session-uuid>.zjl`
 
 ```
-Header   : magic "ZRPX" | u16 version | u16 flags | u128 session_id | u64 started_unix
-Record*  : u32 length | u16 type | u16 seq | payload | u32 crc32c
-Commit   : type=COMMIT | u32 crc32c over all preceding bytes
+Header   : "ZRPX" | u16 version | u16 flags | u64 started_unix
+           | str session_id | str profile_name
+Record*  : u32 payload_len | u16 type | u16 seq | payload | u32 crc32c
+Commit   : a record with type == Commit, carrying the final SessionStatus
 ```
 
+All integers little-endian; `str` is a u32 length followed by UTF-8 bytes.
+
+The session id is a length-prefixed string, not a raw `u128`. The domain
+identifies sessions by string (`IClock::new_session_id`), and forcing that
+through a 16-byte UUID would mean the journal could only store ids the
+domain never promised to produce.
+
+The CRC covers the type, seq and payload — **not** the length prefix. That is
+what makes a torn write detectable: a truncated record fails its CRC rather
+than being read as valid data of the wrong length.
+
 - Append-only. Written with `WriteFile` + `FlushFileBuffers` — no buffered
-  streams, no `std::ofstream`.
+  streams, no `std::ofstream`. A buffered stream reports success for bytes
+  still sitting in user space, which would make the write-ahead guarantee a
+  lie. The handle also carries `FILE_FLAG_WRITE_THROUGH`.
+- Opened with `CREATE_NEW`, never `CREATE_ALWAYS`. Silently truncating an
+  existing journal would destroy the pre-state of a session that may still
+  need rolling back.
+
+### Format vs. durability
+
+The codec (framing, CRC, truncation, corruption handling) lives in
+`zerphyx-core` and is platform-free; only the durable write lives in
+`zerphyx-platform`.
+
+This split is deliberate. The Win32 durability primitive can only be
+exercised on a real machine, but the subtle bugs live in the format — so the
+format is tested exhaustively in the unit tier instead, including truncation
+at every single byte offset of a complete journal.
 - Directory ACL: `SYSTEM:F`, `Administrators:F`, `Users:R`. The UI can read
   history; it cannot forge a journal.
 - Retention: last 20 sessions, or 30 days, whichever is larger.
