@@ -28,8 +28,8 @@ def proc_service():
 
 @pytest.fixture
 def manager(proc_service):
-    with patch("domain.services.process_manager.get_logger"):
-        return ProcessManager(proc_service)
+    # logger cai em NullLogger: o dominio nao precisa mais de patch
+    return ProcessManager(proc_service)
 
 
 class TestDetectAndOptimize:

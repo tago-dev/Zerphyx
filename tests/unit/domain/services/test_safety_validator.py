@@ -1,11 +1,18 @@
 """Testes unitarios para SafetyValidator."""
 
 from domain.services.safety_validator import SafetyValidator
+from infrastructure.logging_and_config.settings import POLICY
 
 
-class TestSafetyValidatorDefaults:
-    def test_default_configuration_passes(self):
-        result = SafetyValidator().validate()
+class TestShippedPolicy:
+    def test_shipped_policy_table_passes_validation(self):
+        """A tabela realmente enviada em policy.toml e auto-consistente.
+
+        Antes este teste chamava SafetyValidator() sem argumentos e
+        dependia de um default vindo da infraestrutura. Agora a policy
+        e injetada explicitamente - mesma asercao, sem o acoplamento.
+        """
+        result = SafetyValidator.from_policy(POLICY).validate()
         assert result.success is True
         assert result.action == "safety_check"
 

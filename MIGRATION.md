@@ -24,9 +24,14 @@ v1 stays runnable and shippable until phase 4 completes.
 
 ---
 
-## Phase 0 — Freeze the contract (1 week)
+## Phase 0 — Freeze the contract ✅ COMPLETE
 
 The single most valuable week. Nothing is written in C++ yet.
+
+> **Status:** done. 187 tests green (162 ported + 25 new architecture
+> guards). Domain imports zero infrastructure. Policy table canonical in
+> `policy/policy.toml`. Audit in `docs/POLICY_AUDIT.md` — 4 tweaks found
+> to be verified no-ops, 1 undocumented. Behavior unchanged.
 
 1. **Extract the policy spec.** Everything hardcoded in
    `infrastructure/logging_and_config/settings.py` — the 7 registry tweaks,

@@ -1,117 +1,48 @@
-"""Configuracoes e estruturas compartilhadas da aplicacao."""
+"""Configuracoes e estruturas compartilhadas da aplicacao.
+
+A tabela de politica (tweaks, servicos, jogos) NAO mora mais aqui: ela
+e carregada de `policy/policy.toml` pelo `policy_loader`, para que v1
+(Python) e v2 (C++) consumam exatamente a mesma fonte. Ver MIGRATION.md
+Fase 0.
+
+Os nomes publicos deste modulo sao preservados por compatibilidade —
+264 referencias em 48 arquivos dependem deles.
+"""
 
 import os
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+
+from domain.entities.action_result import OptimizationResult
+from domain.entities.policy_table import PolicyTable
+from infrastructure.logging_and_config.policy_loader import load_policy
 
 
 APP_NAME = "Zerphyx"
 APP_VERSION = "0.1.0"
 APP_TAGLINE = "Domine cada frame."
 
-GAME_PROCESSES: dict[str, str] = {
-    "Counter-Strike 2": "cs2.exe",
-    "Valorant": "VALORANT-Win64-Shipping.exe",
-    "Fortnite": "FortniteClient-Win64-Shipping.exe",
-    "Apex Legends": "r5apex.exe",
-    "League of Legends": "League of Legends.exe",
-    "Rainbow Six Siege": "RainbowSix.exe",
-    "Overwatch 2": "Overwatch.exe",
-    "Call of Duty: Warzone": "cod.exe",
-    "Rocket League": "RocketLeague.exe",
-    "PUBG": "TslGame.exe",
-    "Minecraft": "javaw.exe",
-    "Rust": "RustClient.exe",
-    "Escape from Tarkov": "EscapeFromTarkov.exe",
-}
+# Politica canonica, carregada uma vez na importacao. Falha fechada:
+# se `policy.toml` estiver ausente ou invalido, a aplicacao nao sobe.
+POLICY: PolicyTable = load_policy()
 
-POWER_PLAN_HIGH_PERFORMANCE = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+GAME_PROCESSES: dict[str, str] = POLICY.game_processes
 
-CRITICAL_SERVICES: frozenset[str] = frozenset(
-    {
-        "wuauserv",
-        "WinDefend",
-        "BFE",
-        "MpsSvc",
-        "RpcSs",
-        "EventLog",
-        "Dhcp",
-        "Dnscache",
-        "LanmanWorkstation",
-        "nsi",
-        "vgc",
-        "vgk",
-        "EasyAntiCheat",
-        "BEService",
-        "faceit",
-    }
-)
+POWER_PLAN_HIGH_PERFORMANCE: str = POLICY.power_plan_high_performance
+
+CRITICAL_SERVICES: frozenset[str] = POLICY.critical_services
 
 # Servicos nao-criticos elegiveis para perfil competitivo.
-COMPETITIVE_TUNABLE_SERVICES: tuple[str, ...] = (
-    "SysMain",
-    "WSearch",
-    "DiagTrack",
-    "MapsBroker",
-)
+COMPETITIVE_TUNABLE_SERVICES: tuple[str, ...] = POLICY.competitive_tunable_services
 
-# Tweaks documentados e reversiveis para perfil competitivo.
-# Formato: (hive, sub_key, value_name, value, value_type)
-_MULTIMEDIA_PROFILE = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile"
-_GAMES_PROFILE = _MULTIMEDIA_PROFILE + r"\Tasks\Games"
+# Tweaks de caminho fixo. Cada item e um `RegistryTweak` (NamedTuple), logo
+# continua indexavel como a tupla de 5 do formato antigo, mas agora carrega
+# tambem `provenance`, `effect`, `doc` e `note`.
+REGISTRY_TWEAKS = POLICY.direct_registry_tweaks
 
-REGISTRY_TWEAKS: tuple[tuple[str, str, str, int | str, str], ...] = (
-    (
-        "HKEY_LOCAL_MACHINE",
-        _MULTIMEDIA_PROFILE,
-        "NetworkThrottlingIndex",
-        0xFFFFFFFF,
-        "REG_DWORD",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        _MULTIMEDIA_PROFILE,
-        "SystemResponsiveness",
-        0,
-        "REG_DWORD",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        _GAMES_PROFILE,
-        "GPU Priority",
-        8,
-        "REG_DWORD",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        _GAMES_PROFILE,
-        "Priority",
-        6,
-        "REG_DWORD",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        _GAMES_PROFILE,
-        "Scheduling Category",
-        "High",
-        "REG_SZ",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        _GAMES_PROFILE,
-        "SFIO Priority",
-        "High",
-        "REG_SZ",
-    ),
-    (
-        "HKEY_LOCAL_MACHINE",
-        r"SYSTEM\CurrentControlSet\Control\PriorityControl",
-        "Win32PrioritySeparation",
-        38,
-        "REG_DWORD",
-    ),
-)
+# Tweaks expandidos por adaptador de rede com IP ativo (Nagle).
+# Separados porque seu `sub_key` contem `{adapter_guid}` e nao e um
+# caminho de registro real ate ser expandido.
+NAGLE_TWEAKS = POLICY.per_adapter_tweaks
 
 LOG_DIR = "logs"
 LOG_FILE = "zerphyx.log"
@@ -146,16 +77,26 @@ def get_log_dir() -> Path:
     return path
 
 
-@dataclass
-class OptimizationResult:
-    """Resultado estruturado de cada operacao."""
-
-    success: bool
-    action: str
-    message: str
-    original_value: Any = None
-    new_value: Any = None
-
-    def __str__(self) -> str:
-        status = "OK" if self.success else "FAIL"
-        return f"[{status}] {self.action}: {self.message}"
+# `OptimizationResult` agora e uma entidade de dominio
+# (`domain.entities.action_result`) e e apenas reexportada aqui.
+# A direcao infrastructure -> domain e legal; a inversa nao era.
+__all__ = [
+    "APP_NAME",
+    "APP_VERSION",
+    "APP_TAGLINE",
+    "POLICY",
+    "GAME_PROCESSES",
+    "POWER_PLAN_HIGH_PERFORMANCE",
+    "CRITICAL_SERVICES",
+    "COMPETITIVE_TUNABLE_SERVICES",
+    "REGISTRY_TWEAKS",
+    "NAGLE_TWEAKS",
+    "LOG_DIR",
+    "LOG_FILE",
+    "LOG_FORMAT",
+    "LOG_DATE_FORMAT",
+    "OptimizationResult",
+    "get_app_data_dir",
+    "get_state_dir",
+    "get_log_dir",
+]

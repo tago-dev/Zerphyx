@@ -1,0 +1,263 @@
+#==============================================================================
+# Zerphyx — Canonical Policy Table
+#==============================================================================
+# Fonte unica de verdade para tweaks, servicos e deteccao de jogos.
+# Consumida pela v1 (Python, via tomllib) e pela v2 (C++, via toml++).
+#
+# Ver MIGRATION.md Fase 0: divergir esta tabela entre as duas
+# implementacoes seria invisivel e perigoso.
+#
+#------------------------------------------------------------------------------
+# CAMPO `provenance` — obrigatorio em todo tweak
+#------------------------------------------------------------------------------
+#   documented        Documentado pela Microsoft para Windows 10/11.
+#   legacy-documented Documentado, mas em material de versao anterior.
+#   undocumented      Sem documentacao oficial. VIOLA o principio declarado
+#                     do projeto e exige decisao antes do port para C++.
+#
+#------------------------------------------------------------------------------
+# CAMPO `effect` — o que o tweak realmente faz
+#------------------------------------------------------------------------------
+#   active            Muda comportamento do SO imediatamente.
+#   no-op             Verificado: NAO tem efeito. A Microsoft documenta
+#                     explicitamente que o valor e ignorado ou sobrescrito.
+#   requires-reboot   So passa a valer (e so e revertido) apos reiniciar.
+#
+# ATENCAO: a auditoria da Fase 0 identificou 4 no-ops e 1 requires-reboot
+# entre os 8 tweaks herdados da v1. Nada foi removido aqui — a Fase 0
+# preserva o comportamento existente por design (paridade e o criterio de
+# aceite). As decisoes estao registradas em docs/POLICY_AUDIT.md.
+#==============================================================================
+
+schema_version = 1
+
+#------------------------------------------------------------------------------
+# Power
+#------------------------------------------------------------------------------
+[power]
+# GUID do esquema "High performance" (constante do Windows).
+high_performance_guid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+
+#------------------------------------------------------------------------------
+# Services
+#------------------------------------------------------------------------------
+[services]
+# Servicos NUNCA tocaveis. Compilado como constante no dominio: nao e
+# configuravel em runtime, nao e sobrescrivivel por plugin.
+# Inclui anti-cheat, seguranca, rede essencial e infraestrutura RPC.
+critical = [
+  "wuauserv",            # Windows Update
+  "WinDefend",           # Microsoft Defender
+  "BFE",                 # Base Filtering Engine — derrubar quebra o firewall
+  "MpsSvc",              # Windows Firewall
+  "RpcSs",               # RPC — derrubar torna o SO inoperante
+  "EventLog",
+  "Dhcp",
+  "Dnscache",
+  "LanmanWorkstation",
+  "nsi",                 # Network Store Interface
+  "vgc",                 # Riot Vanguard (anti-cheat)
+  "vgk",                 # Riot Vanguard kernel (anti-cheat)
+  "EasyAntiCheat",
+  "BEService",           # BattlEye
+  "faceit",              # FACEIT AC
+]
+
+# Servicos nao-criticos elegiveis ao perfil competitivo.
+competitive_tunable = [
+  "SysMain",             # Superfetch
+  "WSearch",             # Windows Search
+  "DiagTrack",           # Connected User Experiences and Telemetry
+  "MapsBroker",          # Downloaded Maps Manager
+]
+
+#==============================================================================
+# Registry tweaks
+#==============================================================================
+
+#------------------------------------------------------------------------------
+# MMCSS — SystemProfile
+#------------------------------------------------------------------------------
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+value_name = "NetworkThrottlingIndex"
+value      = 0xFFFFFFFF
+value_type = "REG_DWORD"
+provenance = "documented"
+effect     = "requires-reboot"
+doc        = "https://learn.microsoft.com/en-us/archive/blogs/markrussinovich/vista-multimedia-playback-and-network-throughput"
+note = """
+Default 10; 0xFFFFFFFF desabilita o throttling de rede do MMCSS.
+REQUER REINICIALIZACAO para valer — e igualmente requer reinicializacao
+para ser REVERTIDO. Um usuario que ativa e desativa o modo competitivo
+sem reiniciar nunca ve o efeito, em nenhuma das direcoes. Isso conflita
+com a promessa de reversibilidade imediata do produto.
+"""
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+value_name = "SystemResponsiveness"
+value      = 0
+value_type = "REG_DWORD"
+provenance = "documented"
+effect     = "no-op"
+doc        = "https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service"
+note = """
+NO-OP VERIFICADO. A documentacao da MMCSS afirma textualmente:
+"Values below 10 and above 100 are clamped to 20."
+Portanto 0 e fixado em 20 — que e exatamente o default do Windows.
+Este tweak nao faz absolutamente nada hoje.
+Valor minimo com efeito real: 10.
+"""
+
+#------------------------------------------------------------------------------
+# MMCSS — Tasks\Games
+#------------------------------------------------------------------------------
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+value_name = "GPU Priority"
+value      = 8
+value_type = "REG_DWORD"
+provenance = "documented"
+effect     = "no-op"
+doc        = "https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service"
+note = """
+NO-OP VERIFICADO. Faixa documentada 0-31, e a Microsoft declara
+explicitamente: "This priority is not yet used."
+Alem disso 8 ja e o valor default da task Games no Windows.
+"""
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+value_name = "Priority"
+value      = 6
+value_type = "REG_DWORD"
+provenance = "documented"
+effect     = "no-op"
+doc        = "https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service"
+note = """
+NO-OP VERIFICADO — em combinacao com o tweak "Scheduling Category" abaixo.
+A documentacao afirma: "For tasks with a Scheduling Category of High,
+this value is always treated as 2."
+Como a v1 tambem grava Scheduling Category = High, o valor 6 e descartado
+e tratado como 2. Os dois tweaks se anulam.
+"""
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+value_name = "Scheduling Category"
+value      = "High"
+value_type = "REG_SZ"
+provenance = "documented"
+effect     = "active"
+doc        = "https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service"
+note = """
+Tem efeito real, mas e uso OFF-LABEL e merece revisao de seguranca.
+A categoria High coloca as threads em prioridade 23-26 — "lower than only
+certain system-level tasks" — e a documentacao diz que ela e
+"designed for Pro Audio tasks", nao para jogos.
+Elevar threads de jogo acima de tarefas de sistema pode degradar
+responsividade do SO sob carga. Categoria default da task Games: Medium.
+"""
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+value_name = "SFIO Priority"
+value      = "High"
+value_type = "REG_SZ"
+provenance = "documented"
+effect     = "no-op"
+doc        = "https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service"
+note = """
+NO-OP VERIFICADO. A Microsoft declara explicitamente sobre SFIO Priority:
+"This value is not used."
+"""
+
+#------------------------------------------------------------------------------
+# Scheduler quantum
+#------------------------------------------------------------------------------
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SYSTEM\CurrentControlSet\Control\PriorityControl'
+value_name = "Win32PrioritySeparation"
+value      = 38
+value_type = "REG_DWORD"
+provenance = "legacy-documented"
+effect     = "active"
+doc        = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2003/cc976120(v=technet.10)"
+note = """
+38 = 0x26: quantum curto, variavel, boost de foreground 3:1.
+A codificacao e documentada, mas apenas em material de Windows Server 2003.
+Nao ha documentacao atual para Windows 10/11 — a chave continua honrada
+pelo scheduler, porem a referencia e legada.
+Confirmar antes de travar no port para C++.
+"""
+
+#------------------------------------------------------------------------------
+# Nagle / TCP — aplicados por adaptador de rede com IP ativo
+#------------------------------------------------------------------------------
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{adapter_guid}'
+value_name = "TcpAckFrequency"
+value      = 1
+value_type = "REG_DWORD"
+provenance = "documented"
+effect     = "active"
+per_adapter = true
+doc        = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/registry-entry-control-tcp-acknowledgment-behavior"
+note = """
+Documentado, e no MESMO caminho de registro que a v1 usa.
+REG_DWORD, faixa valida 0-255, default 2. Com 1, cada pacote e
+reconhecido imediatamente. 0 e invalido e tratado como 2.
+Ressalva da propria Microsoft: "does not recommend changing the default
+value without careful study of the environment."
+"""
+
+[[registry_tweaks]]
+hive       = "HKEY_LOCAL_MACHINE"
+sub_key    = 'SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{adapter_guid}'
+value_name = "TCPNoDelay"
+value      = 1
+value_type = "REG_DWORD"
+provenance = "undocumented"
+effect     = "active"
+per_adapter = true
+doc        = ""
+note = """
+UNDOCUMENTED NESTE CAMINHO. A Microsoft documenta TCPNoDelay apenas sob
+HKLM\\Software\\Microsoft\\MSMQ\\Parameters — especifico do Message Queuing —
+e em pagina legada de Windows Server 2003 Core Services.
+NAO ha documentacao para TCPNoDelay sob Tcpip\\Parameters\\Interfaces,
+que e onde a v1 o grava.
+Este e o unico tweak que viola diretamente o principio declarado
+"no undocumented tweaks". Requer decisao explicita — ver docs/POLICY_AUDIT.md.
+"""
+
+#==============================================================================
+# Game detection
+#==============================================================================
+[games]
+"Counter-Strike 2"        = "cs2.exe"
+"Valorant"                = "VALORANT-Win64-Shipping.exe"
+"Fortnite"                = "FortniteClient-Win64-Shipping.exe"
+"Apex Legends"            = "r5apex.exe"
+"League of Legends"       = "League of Legends.exe"
+"Rainbow Six Siege"       = "RainbowSix.exe"
+"Overwatch 2"             = "Overwatch.exe"
+"Call of Duty: Warzone"   = "cod.exe"
+"Rocket League"           = "RocketLeague.exe"
+"PUBG"                    = "TslGame.exe"
+"Minecraft"               = "javaw.exe"
+"Rust"                    = "RustClient.exe"
+"Escape from Tarkov"      = "EscapeFromTarkov.exe"

@@ -1,7 +1,7 @@
 """Porta de domínio para gerenciar a inicialização automática com o sistema operacional."""
 
 from typing import Protocol
-from infrastructure.logging_and_config.settings import OptimizationResult
+from domain.entities.action_result import OptimizationResult
 
 
 class StartupPort(Protocol):

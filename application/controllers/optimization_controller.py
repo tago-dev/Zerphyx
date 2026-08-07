@@ -7,7 +7,9 @@ from application.use_cases import (
     AnalyzeEnvironmentUseCase,
     RestoreSystemUseCase,
 )
-from domain.services import ZerphyxOptimizer
+from domain.services import SafetyValidator, ZerphyxOptimizer
+from infrastructure.logging_and_config import SessionStore, get_logger
+from infrastructure.logging_and_config.settings import POLICY
 from infrastructure.adapters.windows import (
     AdminAdapter,
     PowerAdapter,
@@ -26,6 +28,8 @@ class OptimizationController:
     """Monta dependencias e expoe casos de uso para a UI."""
 
     def __init__(self) -> None:
+        # Ponto unico de wiring de producao. O dominio nao constroi nenhuma
+        # dessas dependencias — todas entram por injecao explicita aqui.
         optimizer = ZerphyxOptimizer(
             admin_service=AdminAdapter(),
             power_manager=PowerAdapter(),
@@ -33,6 +37,9 @@ class OptimizationController:
             registry_service=RegistryAdapter(),
             windows_service=ServiceAdapter(),
             timer_service=TimerAdapter(),
+            safety_validator=SafetyValidator.from_policy(POLICY),
+            logger=get_logger(),
+            session_store=SessionStore(),
         )
         self._optimizer = optimizer
         self._activate_use_case = ActivateCompetitiveModeUseCase(optimizer)
