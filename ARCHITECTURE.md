@@ -1,358 +1,524 @@
-# Zerphyx Architecture
+# Zerphyx Architecture (v2 — C++20)
+
+> Target architecture for the native rewrite.
+> For the phased path from the current Python/PyQt6 codebase, see `MIGRATION.md`.
 
 ## Philosophy
 
-Zerphyx is built as a reliability-first system optimizer.
+Zerphyx is a reliability-first system optimizer.
 
 Core principles:
 
 - Deterministic behavior
-- Full reversibility
+- Full reversibility, **provable across process death**
 - Strict separation of concerns
+- Least privilege — the UI never holds the power to mutate the OS
 - Zero unsafe tweaks
 - System integrity above aggressiveness
 
-Zerphyx does not chase artificial FPS boosts.\
-It enforces a controlled competitive environment.
+Zerphyx does not chase artificial FPS boosts. It enforces a controlled
+competitive environment.
 
 ---
 
-# Architectural Style
+# Why the rewrite
 
-Zerphyx follows a Clean Architecture approach with strict dependency
-direction:
+Three structural defects in v1 motivated this, and each maps to a
+decision below.
 
-UI → Application → Domain ← Infrastructure
+| # | Defect in v1 | Fix in v2 |
+|---|---|---|
+| 1 | Domain imported Infrastructure (`domain/ports/power_port.py` → `infrastructure...settings`), inverting the dependency rule | `zerphyx-core` is a library with **no Win32, no Qt, no I/O**. It cannot compile against platform code. |
+| 2 | Rollback state lived in adapter instance fields (`RegistryAdapter._original_values`). A crash left the session file on disk but the recovery path empty. | **Write-ahead journal.** Pre-state is fsync'd to disk *before* the first mutation. |
+| 3 | The entire app — including the Qt UI — ran elevated. UAC on every launch, large privileged attack surface, watcher died with the window. | **Privilege split.** A LocalSystem service owns all mutation; the UI runs at medium integrity with no UAC. |
 
-- UI depends on Application
-- Application depends on Domain
-- Infrastructure depends on Domain (implements ports)
-- Domain depends on nothing
+---
 
-The Domain layer must remain pure and isolated.
+# Component Model
+
+Six build targets:
+
+| Target | Kind | Privilege | Depends on |
+|---|---|---|---|
+| `zerphyx-core` | static lib | — | nothing (freestanding C++20) |
+| `zerphyx-platform` | static lib | — | `core` (implements its ports), Win32 |
+| `zerphyx-ipc` | static lib | — | nothing |
+| `zerphyxd.exe` | Windows Service | LocalSystem | `core`, `platform`, `ipc` |
+| `Zerphyx.exe` | Qt 6 client | Medium IL, **no UAC** | `ipc`, Qt6 |
+| `zerphyx-cli.exe` | console client | Medium IL | `ipc` |
+
+## Dependency direction
+
+```
+                    ┌──────────────┐
+   Zerphyx.exe ────►│              │
+   (Qt 6, med IL)   │  zerphyx-ipc │◄──── zerphyxd.exe
+   zerphyx-cli ────►│  (protocol)  │      (LocalSystem)
+                    └──────────────┘             │
+                                                 ▼
+                                     ┌───────────────────────┐
+                                     │  application (core)   │
+                                     │  use cases, recovery  │
+                                     └───────────┬───────────┘
+                                                 ▼
+                                     ┌───────────────────────┐
+                                     │   domain (core)       │◄──── zerphyx-platform
+                                     │   entities, ports,    │      (Win32 adapters,
+                                     │   Transaction, policy │       implements ports)
+                                     └───────────────────────┘
+```
+
+Rules, enforced by the build graph — not by convention:
+
+- `zerphyx-core` links against **no** platform library. A `#include <windows.h>`
+  in core is a compile error by construction (it is built with
+  `WIN32_LEAN_AND_MEAN` absent and no Win32 SDK in its include path).
+- The UI and the service share **only** `zerphyx-ipc`. The UI cannot link
+  `zerphyx-platform`, so it physically cannot touch the registry.
+- `zerphyx-platform` depends on `core` to implement its ports. Never the reverse.
 
 ---
 
 # Project Structure
 
+```
 zerphyx/
-
-├── application/\
-│ ├── use_cases/\
-│ ├── controllers/\
-│ └── recovery_manager.py\
-│\
-├── domain/\
-│ ├── entities/\
-│ ├── services/\
-│ ├── ports/\
-│ └── value_objects/\
-│\
-├── infrastructure/\
-│ ├── adapters/\
-│ │ └── windows/\
-│ └── logging_and_config/\
-│\
-├── plugins/\
-├── ui/\
-├── state/\
-├── logs/\
-└── main.py
+├── CMakeLists.txt
+├── CMakePresets.json
+├── vcpkg.json
+├── cmake/
+│   ├── ZerphyxWarnings.cmake        # /W4 /WX /permissive-
+│   ├── ZerphyxHardening.cmake       # /guard:cf /CETCOMPAT /Qspectre /sdl
+│   └── CodeSign.cmake               # Authenticode post-build
+│
+├── src/
+│   ├── core/                        # zerphyx-core — no Win32, no Qt
+│   │   ├── include/zerphyx/core/
+│   │   │   ├── domain/
+│   │   │   │   ├── action_result.hpp
+│   │   │   │   ├── mutation.hpp             # the transactional unit
+│   │   │   │   ├── optimization_session.hpp
+│   │   │   │   ├── game_profile.hpp
+│   │   │   │   └── safety_rules.hpp
+│   │   │   ├── ports/
+│   │   │   │   ├── i_power.hpp
+│   │   │   │   ├── i_process.hpp
+│   │   │   │   ├── i_registry.hpp
+│   │   │   │   ├── i_service_control.hpp
+│   │   │   │   ├── i_timer.hpp
+│   │   │   │   ├── i_privilege.hpp
+│   │   │   │   ├── i_journal.hpp             # was: SessionStore
+│   │   │   │   ├── i_log_sink.hpp            # was: get_logger()
+│   │   │   │   └── i_clock.hpp               # testable time
+│   │   │   ├── services/
+│   │   │   │   ├── policy_engine.hpp
+│   │   │   │   ├── safety_validator.hpp
+│   │   │   │   └── transaction.hpp           # the core of v2
+│   │   │   └── app/
+│   │   │       ├── activate_competitive_mode.hpp
+│   │   │       ├── restore_system.hpp
+│   │   │       ├── analyze_environment.hpp
+│   │   │       └── recovery_manager.hpp
+│   │   └── src/
+│   │
+│   ├── platform/win32/              # zerphyx-platform
+│   │   ├── power_adapter.cpp         # PowerSetActiveScheme (no subprocess)
+│   │   ├── process_adapter.cpp       # SetPriorityClass, SetProcessInformation
+│   │   ├── registry_adapter.cpp      # RegSetValueExW + backup capture
+│   │   ├── service_adapter.cpp       # OpenSCManagerW / ChangeServiceConfigW
+│   │   ├── timer_adapter.cpp         # NtSetTimerResolution
+│   │   ├── privilege_adapter.cpp     # token inspection, SeDebugPrivilege
+│   │   ├── etw_process_watcher.cpp   # replaces the WMI polling watcher
+│   │   ├── file_journal.cpp          # write-ahead log
+│   │   ├── cleanup_adapter.cpp
+│   │   └── event_log_sink.cpp        # Windows Event Log + rotating file
+│   │
+│   ├── ipc/                         # zerphyx-ipc
+│   │   ├── protocol.hpp              # versioned envelope + message set
+│   │   ├── pipe_server.cpp
+│   │   ├── pipe_client.cpp
+│   │   └── pipe_security.cpp         # DACL construction, client verification
+│   │
+│   ├── svc/                         # zerphyxd.exe
+│   │   ├── service_main.cpp          # StartServiceCtrlDispatcherW
+│   │   ├── dispatcher.cpp            # command → use case
+│   │   └── session_host.cpp          # owns the live OptimizationSession
+│   │
+│   ├── ui/                          # Zerphyx.exe
+│   │   ├── main.cpp
+│   │   ├── theme/
+│   │   │   ├── tokens.hpp             # constexpr port of ui/themes/tokens.py
+│   │   │   └── stylesheet.cpp         # QSS generator
+│   │   ├── components/                # buttons, cards, toggle, log viewer
+│   │   ├── views/                     # dashboard, cleanup, settings
+│   │   └── client/service_client.cpp  # async Qt wrapper over zerphyx-ipc
+│   │
+│   └── cli/                         # zerphyx-cli.exe
+│
+├── tests/
+│   ├── fakes/                       # in-memory implementations of every port
+│   ├── unit/                        # Catch2 — runs on any OS, no admin
+│   └── platform/                    # requires Windows + admin, VM-gated
+│
+├── installer/
+│   └── zerphyx.wxs                  # WiX: registers the service, sets ACLs
+│
+└── docs/
+```
 
 ---
 
 # Layer Responsibilities
 
-## 1. UI Layer
+## 1. Domain (`zerphyx-core/domain`)
 
-Responsible for:
-
-- Rendering interface
-- Displaying metrics and state
-- Triggering use cases
-- Showing feedback and errors
-
-Rules:
-
-- No Windows API calls
-- No registry manipulation
-- No business logic
-- No system mutation
-
-UI only talks to Application layer.
-
----
-
-## 2. Application Layer
-
-Responsible for:
-
-- Orchestrating use cases
-- Managing execution flow
-- Handling transaction boundaries
-- Coordinating rollback
-- Managing recovery
-
-Examples:
-
-- ActivateCompetitiveMode
-- RestoreSystemState
-- AnalyzeEnvironment
-- RunDiagnostics
-
-Application never directly interacts with Windows APIs.
-
----
-
-## 3. Domain Layer (Core of Zerphyx)
-
-This is the heart of the system.
+The heart of the system. Pure C++20. No allocation of OS handles, no I/O,
+no clock, no randomness — all of it arrives through ports.
 
 ### Entities
 
-- OptimizationSession
-- SystemSnapshot
-- OptimizationAction
+- `OptimizationSession`
+- `Mutation` — see below
+- `GameProfile`
+- `ActionResult`
 
 ### Services
 
-- OptimizationPolicyEngine
-- SafetyValidator
-- OptimizationPipeline
+- `PolicyEngine` — turns a `GameProfile` into an ordered `std::vector<Mutation>`
+- `SafetyValidator` — hardcoded protection rules
+- `Transaction` — the execution engine
 
-### Ports (Interfaces)
+### Ports
 
-- PowerPort
-- ProcessPort
-- RegistryPort
-- ServicePort
-- LoggerPort
+`IPower`, `IProcess`, `IRegistry`, `IServiceControl`, `ITimer`,
+`IPrivilege`, `IJournal`, `ILogSink`, `IClock`.
 
-The Domain defines what must happen --- not how.
+Every port is an abstract class with a virtual destructor and no Win32
+types in its signature. Registry values cross the boundary as a
+`RegistryValue` variant (`uint32_t | std::wstring | std::vector<std::wstring>`),
+never as `HKEY` or `DWORD`.
 
-No external dependencies allowed here.
+The Domain defines *what* must happen — never *how*.
 
----
+## 2. Application (`zerphyx-core/app`)
 
-## 4. Infrastructure Layer
+Orchestrates use cases and owns transaction boundaries:
 
-Responsible for concrete implementations:
+- `ActivateCompetitiveMode`
+- `RestoreSystem`
+- `AnalyzeEnvironment`
+- `RecoveryManager`
 
-- Windows API interaction
-- Registry modification
-- Power plan changes
-- Service control
-- Process priority adjustment
-- Logging implementation
-- Configuration loading
+No Win32 calls. Constructed with port references, so every use case is
+unit-testable against fakes with zero mocking framework.
 
-Infrastructure implements Domain ports.
+## 3. Platform (`zerphyx-platform`)
 
-If Zerphyx is rewritten in Rust later, only this layer changes.
+Concrete Win32 implementations of the ports. The only layer that includes
+`<windows.h>`.
 
----
+Notable upgrades over v1:
 
-# Optimization Execution Model
+| v1 | v2 |
+|---|---|
+| `subprocess.run(["powercfg", "/getactivescheme"])` + regex on stdout | `PowerGetActiveScheme` / `PowerSetActiveScheme` |
+| WMI `__InstanceOperationEvent WITHIN 1` (≤1s latency, WMI provider CPU cost) | ETW `Microsoft-Windows-Kernel-Process`, events 1/2 (sub-ms, near-zero cost) |
+| `winreg` with in-memory backup dict | `RegSetValueExW` with pre-state written to the journal first |
+| `timeBeginPeriod` | `NtSetTimerResolution` with the actual achieved resolution reported back |
 
-Zerphyx uses a deterministic pipeline.
+If Zerphyx is ever ported to another OS, **only this layer changes.**
 
-## OptimizationPipeline
+## 4. UI (`Zerphyx.exe`)
 
-Execution order:
+Qt 6.7+ **Widgets** (not QML).
 
-1.  Environment validation
-2.  Safety validation
-3.  Snapshot creation
-4.  Apply power configuration
-5.  Apply service adjustments
-6.  Apply process priority
-7.  Verification
-8.  Session persistence
+Rationale: v1's UI is already Widgets + a QSS string generated from design
+tokens (`assets/styles.qss` is empty — `ui/themes/styles.py` builds it at
+runtime). Porting `tokens.py` to a `constexpr` header and `styles.py` to a
+QSS generator is close to mechanical. QML would mandate a full visual
+rewrite and adds the QML runtime to the distribution for no gain the
+current design uses.
 
-If any step fails:
+Rules:
 
-- Immediate rollback
-- Session marked as failed
-- Detailed logging
-
-No partial application allowed.
-
----
-
-# Snapshot & Rollback System
-
-Zerphyx operates transactionally.
-
-Before applying any change:
-
-- A full snapshot of targeted components is captured.
-- Snapshot is persisted to disk.
-- Snapshot is versioned.
-
-Location:
-
-%APPDATA%/Zerphyx/state/
-
-Example:
-
-state/session\_`<uuid>`{=html}.json
-
-Snapshot includes:
-
-- Previous power plan
-- Modified services and original states
-- Modified registry keys and original values
-- Modified process priorities
-- Timestamp
-- Session status
-
-Session states:
-
-- active
-- restored
-- failed
-- crashed
-
-Rollback is always possible as long as snapshot exists.
+- No Win32 calls, no registry, no service control
+- Cannot link `zerphyx-platform` — enforced by CMake
+- Talks only to `zerphyx-ipc`
+- Runs at medium integrity; **no UAC prompt on launch**
+- All service calls are async; the UI thread never blocks on the pipe
 
 ---
 
-# Recovery Manager
+# The Transactional Model
 
-On application startup:
+## `Mutation` — the single unit of change
 
-1.  Check for active sessions
-2.  Detect inconsistent state
-3.  Prompt user for restoration
-4.  Offer automatic rollback
+Every system change in Zerphyx, without exception, is a `Mutation`:
 
-If Zerphyx crashes mid-optimization, system must not remain in an
-unknown state.
+```cpp
+enum class MutationKind : uint16_t {
+    PowerPlan = 1,
+    RegistryValue = 2,
+    ServiceStartType = 3,
+    ProcessPriority = 4,
+    TimerResolution = 5,
+};
 
-Recovery Manager is mandatory for reliability.
+struct Mutation {
+    MutationKind          kind;
+    std::wstring          target;          // GUID | "HKLM\\...\\ValueName" | svc name | pid
+    MutationValue         before;          // captured pre-state
+    MutationValue         after;           // intended post-state
+    bool                  existed_before;  // distinguishes "restore" from "delete"
+    MutationStatus        status;          // Planned|Applied|Verified|Reverted|Failed
+};
+```
+
+There is no other way to change the system. A code path that mutates
+without producing a `Mutation` cannot be journaled, cannot be rolled back,
+and does not ship.
+
+## `Transaction` — six phases
+
+```
+1. plan()      PolicyEngine → ordered vector<Mutation>, `after` filled
+2. capture()   each adapter fills `before`. Read-only. Nothing changed yet.
+3. persist()   journal.begin() + append(all) + FlushFileBuffers()
+               ◄── POINT OF NO RETURN. Every pre-state is now durable.
+4. apply()     execute each mutation; after each, journal.mark(i, Applied) + flush
+5. verify()    re-read live state, compare against `after`
+6. commit()    journal.commit() — session marked complete
+```
+
+Failure at any point in 4 or 5 triggers `rollback()`: walk the journal
+backward, revert every mutation marked `Applied`, mark each `Reverted`.
+
+**No partial application is ever left in place.**
+
+## Crash recovery
+
+This is what phase 3 buys, and it is the whole reason for the journal.
+
+On service start, `RecoveryManager`:
+
+1. Scans `%ProgramData%\Zerphyx\journal\` for journals without a commit record
+2. Validates each record's CRC32C; truncates at the first bad record
+3. Reverts every mutation marked `Applied` but not `Reverted`, in reverse order
+4. Marks the journal `crashed → recovered`
+5. Emits `RecoveryCompleted` to any connected client
+
+Because the service starts at boot, recovery runs even if the user never
+opens the UI again. In v1 this could not work: the pre-state only existed
+inside a dead process's heap.
+
+**Acceptance test for this subsystem:** `TerminateProcess` on `zerphyxd`
+at each of the N mutation boundaries; on restart, system state must be
+bit-identical to pre-transaction. This runs in CI on a VM snapshot.
+
+## Journal format
+
+`%ProgramData%\Zerphyx\journal\<session-uuid>.zjl`
+
+```
+Header   : magic "ZRPX" | u16 version | u16 flags | u128 session_id | u64 started_unix
+Record*  : u32 length | u16 type | u16 seq | payload | u32 crc32c
+Commit   : type=COMMIT | u32 crc32c over all preceding bytes
+```
+
+- Append-only. Written with `WriteFile` + `FlushFileBuffers` — no buffered
+  streams, no `std::ofstream`.
+- Directory ACL: `SYSTEM:F`, `Administrators:F`, `Users:R`. The UI can read
+  history; it cannot forge a journal.
+- Retention: last 20 sessions, or 30 days, whichever is larger.
+
+> **Breaking change from v1:** state moves from `%APPDATA%\Zerphyx\state\`
+> to `%ProgramData%\Zerphyx\`. `%APPDATA%` is per-user and unreachable from
+> a LocalSystem service. The installer migrates existing sessions.
+
+---
+
+# IPC Contract
+
+Transport: named pipe `\\.\pipe\zerphyx-v1`, message mode, overlapped I/O.
+
+## Security
+
+The pipe is the privilege boundary. It is guarded on three levels:
+
+1. **DACL** — built explicitly at creation: `SYSTEM` (FA), `BUILTIN\Administrators`
+   (FA), and the interactive user SID (GENERIC_READ | GENERIC_WRITE | FILE_WRITE_ATTRIBUTES).
+   Never `NULL` DACL.
+2. **Client identity** — on connect the server calls `GetNamedPipeClientProcessId`,
+   opens the process, and verifies the image path's Authenticode signature
+   chains to the Zerphyx publisher certificate. An arbitrary user process
+   cannot issue privileged commands.
+3. **Command authorization** — read-only commands (`GetStatus`, `ListProfiles`,
+   `GetJournalHistory`) are open to a verified client. Mutating commands
+   additionally require the caller to be in an interactive session.
+
+`FILE_FLAG_FIRST_PIPE_INSTANCE` is set to defeat pipe squatting.
+
+## Message set
+
+```
+Requests   Hello(protocol_version)          Responses  Ack / Reject(reason)
+           GetStatus                                   Status
+           ActivateProfile(name)                       TransactionResult
+           Deactivate                                  TransactionResult
+           ListProfiles / SetProfile                   ProfileList / Ack
+           RunCleanup(targets)                         CleanupReport
+           GetJournalHistory(limit)                    JournalSummary[]
+           ForceRollback(session_id)                   TransactionResult
+
+Events (server → client, unsolicited)
+           StateChanged | GameDetected | GameExited
+           MutationApplied | TransactionFailed | RecoveryCompleted | LogLine
+```
+
+## Encoding
+
+Binary envelope (`u32 length | u16 type | u16 flags | u32 correlation_id`)
+carrying a JSON payload.
+
+JSON is chosen deliberately over protobuf/flatbuffers: traffic is a handful
+of messages per second, the payloads are small, and a debuggable wire format
+is worth more here than nanoseconds. Encoding is confined to
+`zerphyx-ipc/protocol.hpp` — swapping it later touches one file.
+
+`Hello` carries the protocol version. Version mismatch is a hard `Reject`;
+the client tells the user to update rather than degrading silently.
 
 ---
 
 # Safety Model
 
-Zerphyx must:
+`SafetyValidator` enforces, in the domain layer, before any `Mutation`
+reaches `capture()`:
 
-- Never disable critical Windows services
-- Never modify anti-cheat components
-- Never alter system boot configuration (BCD)
-- Never apply undocumented or unsafe tweaks
-- Always validate admin privileges
-- Fail safely
+Zerphyx must never:
 
-SafetyValidator enforces hardcoded protection rules.
+- Disable a service in the critical set (see below)
+- Touch anti-cheat components (`vgc`, `vgk`, `EasyAntiCheat`, `BEService`, `faceit`)
+- Modify boot configuration (BCD)
+- Apply undocumented tweaks
+- Run without the privileges a mutation requires — checked up front, not caught mid-apply
 
-If safety cannot be guaranteed, optimization is aborted.
+Protected service set: `wuauserv`, `WinDefend`, `BFE`, `MpsSvc`, `RpcSs`,
+`EventLog`, `Dhcp`, `Dnscache`, `LanmanWorkstation`, `nsi`, plus the
+anti-cheat set. Compiled in as `constexpr`; not configurable, not
+plugin-overridable.
 
----
+If safety cannot be guaranteed, the transaction is aborted before phase 3 —
+before anything is durable, before anything is applied.
 
-# State Management
+## Tweak provenance
 
-Each optimization run creates an OptimizationSession:
-
-Attributes:
-
-- id
-- started_at
-- applied_actions
-- snapshot_reference
-- status
-- integrity_hash
-
-Session must be persisted before applying modifications.
-
-State must survive application crash.
+Every entry in the tweak table carries a documentation reference. Under the
+project's own "zero undocumented tweaks" rule, each must cite a Microsoft
+source or be removed. **`TcpAckFrequency` / `TCPNoDelay` (the Nagle tweak
+in `registry_adapter.py`) does not have current Microsoft documentation for
+Windows 10/11 and should be re-evaluated or dropped during the port** — v1
+applies it today.
 
 ---
 
-# Logging System
+# Observability
 
-All system-level changes must be logged.
+Two sinks, both fed from `ILogSink` in the domain:
 
-Two log streams:
+- **Windows Event Log** (`Zerphyx` source) — system mutations. Survives
+  disk cleanup, visible to IT/support, tamper-evident.
+- **Rotating file** `%ProgramData%\Zerphyx\logs\zerphyx.log` — application flow.
+  10 MB × 5 files.
 
-- app.log (application flow)
-- system_changes.log (OS mutations)
+Every mutation entry records: timestamp, session id, mutation kind, target,
+previous value, new value, result, error. Mutation logging happens through
+the journal, so a log line and a journal record can never disagree.
 
-Each log entry must include:
+The UI streams `LogLine` events over IPC for the in-app viewer — it does not
+read the log file.
 
-- Timestamp
-- Operation type
-- Previous value
-- New value
-- Result
-- Error (if any)
-
-No silent failures.
-
----
-
-# Plugin System (Future-Ready)
-
-Plugins extend optimization logic without modifying core.
-
-Plugin contract:
-
-validate()\
-snapshot()\
-apply()\
-rollback()
-
-Plugins must respect safety rules and transaction boundaries.
-
-Initially empty. Architecture prepared.
+No silent failures. Every `ActionResult` with `success == false` reaches
+both a sink and the client.
 
 ---
 
-# Non-Goals (Deliberate Constraints)
+# Build & Toolchain
+
+- **CMake** 3.28+, `CMakePresets.json`, Ninja generator
+- **MSVC** 19.4x (VS 2022), `/std:c++20 /permissive- /W4 /WX`
+- **vcpkg** manifest mode: `qtbase`, `catch2`, `nlohmann-json`
+- **Hardening** (all targets): `/guard:cf /CETCOMPAT /DYNAMICBASE
+  /HIGHENTROPYVA /NXCOMPAT /Qspectre /sdl`
+- **Sanitizers**: `/fsanitize=address` on the debug preset
+- **Authenticode**: mandatory on all four executables. Not cosmetic — the
+  service's client-verification check depends on it.
+
+## Test strategy
+
+| Tier | Scope | Needs |
+|---|---|---|
+| `tests/unit` | core domain + application against fakes | nothing; runs on any OS in CI |
+| `tests/platform` | each adapter applies and reverts for real | Windows + admin, VM snapshot |
+| `tests/crash` | `TerminateProcess` at every mutation boundary | VM snapshot, gated nightly |
+
+The 2,257 lines of existing Python tests are the behavioral specification
+for the unit tier — see `MIGRATION.md` phase 1.
+
+---
+
+# Plugin System (deferred)
+
+Plugins were architecturally reserved in v1 and remain unimplemented.
+
+In v2 a plugin is a signed DLL exporting a factory that returns
+`IMutationProvider`:
+
+```cpp
+struct IMutationProvider {
+    virtual std::vector<Mutation> plan(const GameProfile&) = 0;
+    virtual ~IMutationProvider() = default;
+};
+```
+
+Note the shape: a plugin **proposes mutations**. It does not apply them.
+The core still validates against `SafetyValidator`, journals, applies, and
+rolls back. A plugin therefore cannot bypass the safety model or the
+transaction — the worst it can do is propose something that gets rejected.
+
+Unsigned plugins do not load. Ships no earlier than v2.2.
+
+---
+
+# Non-Goals
 
 Zerphyx does not:
 
 - Inject into game processes
-- Hook memory
+- Hook memory or install kernel drivers
 - Modify anti-cheat behavior
 - Promise artificial FPS increases
-- Depend on cloud services to function
+- Require cloud services to function
 
-Zerphyx is offline-first.
+Zerphyx is offline-first. The service makes no outbound network connections.
 
 ---
 
 # Design Priorities
 
-1.  Stability over aggressiveness
-2.  Reversibility over performance claims
-3.  Determinism over experimentation
-4.  Transparency over gimmicks
+1. Stability over aggressiveness
+2. Reversibility over performance claims
+3. Determinism over experimentation
+4. Least privilege over convenience
+5. Transparency over gimmicks
 
 If a tweak increases risk, it is rejected.
 
 ---
 
-# Future Evolution Path
-
-When product maturity is achieved:
-
-- Telemetry Engine
-- Performance scoring
-- Multi-game profiles
-- Cloud sync (optional)
-- Infrastructure rewrite in Rust (if needed)
-
-None of these are required for initial release.
-
-Reliability comes first.
-
----
-
 # Final Principle
 
-Zerphyx is not a booster.
+Zerphyx is not a booster. It is a controlled competitive environment manager.
 
-It is a controlled competitive environment manager.
-
-If the system cannot be safely restored, the feature does not ship.
+If the system cannot be safely restored — **including after the process is
+killed mid-transaction** — the feature does not ship.
