@@ -67,12 +67,40 @@ TEST_CASE("mutation order is services, registry, power, priority, timer", "[poli
 
     // Ordering is load-bearing: rollback walks this list backward, so the
     // most disruptive change is undone last.
-    REQUIRE(kinds_of(plan) == std::vector<MutationKind>{MutationKind::ServiceStartType,
+    //
+    // Each service contributes two mutations -- stop, then disable. Changing
+    // only the start type would leave a running service running, an
+    // "optimization" with no effect until the next reboot.
+    REQUIRE(kinds_of(plan) == std::vector<MutationKind>{MutationKind::ServiceRunState,
+                                                        MutationKind::ServiceStartType,
+                                                        MutationKind::ServiceRunState,
                                                         MutationKind::ServiceStartType,
                                                         MutationKind::RegistryValue,
                                                         MutationKind::PowerPlan,
                                                         MutationKind::ProcessPriority,
                                                         MutationKind::TimerResolution});
+}
+
+TEST_CASE("reverse order restores a service in the only workable sequence",
+          "[policy][rollback]") {
+    GameProfile profile;
+    profile.power_plan = false;
+    profile.process_priority = false;
+    profile.high_resolution_timer = false;
+    profile.disable_services = {"SysMain"};
+
+    const PolicyEngine engine{make_policy()};
+    const std::vector<Mutation> plan = engine.plan(profile);
+
+    REQUIRE(plan.size() == 2);
+    REQUIRE(plan[0].kind == MutationKind::ServiceRunState);
+    REQUIRE(plan[1].kind == MutationKind::ServiceStartType);
+
+    // Reverting walks backward, giving [restore start type, restart service].
+    // The opposite order cannot work: a service still marked SERVICE_DISABLED
+    // refuses to start.
+    REQUIRE(plan[0].after == MutationValue{std::string{"stopped"}});
+    REQUIRE(plan[1].after == MutationValue{std::uint32_t{4}});  // SERVICE_DISABLED
 }
 
 TEST_CASE("per-adapter tweaks are excluded from the plan", "[policy]") {

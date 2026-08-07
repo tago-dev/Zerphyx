@@ -23,13 +23,19 @@ option(ZERPHYX_BUILD_TESTS "Build the test suite" ON)
 #-------------------------------------------------------------------------------
 # Targets
 #-------------------------------------------------------------------------------
-# zerphyx-core is deliberately the ONLY target added unconditionally.
+# zerphyx-core is the only target added unconditionally.
 #
-# Phase 1 of MIGRATION.md builds the core against fakes, with no Win32 and
-# no Qt. The platform, ipc, svc, ui and cli targets arrive in later phases;
-# adding them here before they exist would let core silently acquire a
-# dependency on them.
+# It builds everywhere, including Linux, and that is not incidental: a core
+# that compiles without the Win32 SDK is a core that provably has no platform
+# dependency. See MIGRATION.md phase 1.
 add_subdirectory(src/core)
+
+# zerphyx-platform implements the domain ports with Win32. It exists only on
+# Windows, which is exactly why the Linux build is a meaningful portability
+# proof -- there, the core has nothing to lean on.
+if(WIN32)
+    add_subdirectory(src/platform)
+endif()
 
 if(ZERPHYX_BUILD_TESTS)
     enable_testing()

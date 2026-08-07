@@ -21,13 +21,23 @@ PolicyEngine::PolicyEngine(PolicyTable policy) : policy_{std::move(policy)} {}
 std::vector<Mutation> PolicyEngine::plan(const GameProfile& profile) const {
     std::vector<Mutation> plan;
 
-    // 1. Services
+    // 1. Services -- two mutations each, in this order.
+    //
+    //    Stop first, then disable. Reverting walks backward, so restoration
+    //    is [restore start type, restart service] -- which is the only order
+    //    that works: a service still marked disabled cannot be started.
     for (const auto& service : profile.disable_services) {
-        Mutation mutation;
-        mutation.kind = MutationKind::ServiceStartType;
-        mutation.target = service;
-        mutation.after = kServiceDisabled;
-        plan.push_back(std::move(mutation));
+        Mutation stop;
+        stop.kind = MutationKind::ServiceRunState;
+        stop.target = service;
+        stop.after = std::string{"stopped"};
+        plan.push_back(std::move(stop));
+
+        Mutation disable;
+        disable.kind = MutationKind::ServiceStartType;
+        disable.target = service;
+        disable.after = kServiceDisabled;
+        plan.push_back(std::move(disable));
     }
 
     // 2. Registry -- fixed-path tweaks only. Per-adapter tweaks carry an
