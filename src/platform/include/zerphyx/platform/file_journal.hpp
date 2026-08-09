@@ -40,6 +40,7 @@ public:
         const std::vector<core::Mutation>& mutations) override;
     [[nodiscard]] core::ActionResult mark(std::size_t index,
                                           core::MutationStatus status) override;
+    [[nodiscard]] core::ActionResult resume(const std::string& session_id) override;
     [[nodiscard]] core::ActionResult commit(core::SessionStatus final_status) override;
     [[nodiscard]] std::vector<core::OptimizationSession> load_incomplete() override;
 

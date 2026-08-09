@@ -381,6 +381,7 @@ DecodedJournal JournalCodec::decode(const Bytes& bytes) {
             break;
         }
 
+        ++decoded.record_count;
         decoded.valid_bytes = cursor.offset();
     }
 

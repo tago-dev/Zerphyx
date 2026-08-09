@@ -75,4 +75,51 @@ if(WIN32)
     catch_discover_tests(zerphyx-platform-tests
         PROPERTIES LABELS "platform"
     )
+
+    #---------------------------------------------------------------------------
+    # Crash tier -- the phase 2 exit gate
+    #---------------------------------------------------------------------------
+    # Two binaries by necessity. The gate kills a process with TerminateProcess
+    # at every mutation boundary, and that is only a faithful crash if the
+    # victim is a separate process: no destructors, no unwinding, no flush. The
+    # driver could not do it to itself without ending the test run.
+    #
+    # Like the platform tier this needs Windows, but no administrator rights --
+    # it writes to HKCU and a scratch directory only.
+    add_executable(zerphyx-crash-harness
+        crash/crash_harness.cpp
+    )
+
+    target_include_directories(zerphyx-crash-harness PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/crash
+    )
+
+    target_link_libraries(zerphyx-crash-harness PRIVATE
+        zerphyx-platform
+    )
+
+    zerphyx_set_warnings(zerphyx-crash-harness)
+
+    add_executable(zerphyx-crash-tests
+        crash/test_crash_recovery.cpp
+    )
+
+    target_include_directories(zerphyx-crash-tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/crash
+    )
+
+    target_link_libraries(zerphyx-crash-tests PRIVATE
+        zerphyx-platform
+        Catch2::Catch2WithMain
+    )
+
+    zerphyx_set_warnings(zerphyx-crash-tests)
+
+    # The driver spawns the harness from its own output directory, so the
+    # harness has to exist before the test runs.
+    add_dependencies(zerphyx-crash-tests zerphyx-crash-harness)
+
+    catch_discover_tests(zerphyx-crash-tests
+        PROPERTIES LABELS "crash"
+    )
 endif()

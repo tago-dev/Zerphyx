@@ -46,6 +46,21 @@ public:
     // otherwise recovery cannot tell which mutations actually landed.
     [[nodiscard]] virtual ActionResult mark(std::size_t index, MutationStatus status) = 0;
 
+    // Reopens a journal that `load_incomplete()` returned, so recovery can
+    // append its own status marks and a closing commit record.
+    //
+    // Without this the recovery path cannot write at all. A journal object
+    // constructed at service start holds no handle for a session that crashed
+    // in a previous process, so every `mark` and `commit` during recovery
+    // fails, the file never gets a commit record, and `load_incomplete()`
+    // returns the same session on every subsequent start -- reverting it
+    // again, forever, and stomping any value the user has since set by hand.
+    //
+    // Implementations must also discard a torn tail before appending:
+    // continuing after unreadable bytes would hide the commit record behind
+    // them and reproduce exactly the same endless replay.
+    [[nodiscard]] virtual ActionResult resume(const std::string& session_id) = 0;
+
     // Closes the journal. A journal without a commit record is treated as
     // crashed and replayed on next startup.
     [[nodiscard]] virtual ActionResult commit(SessionStatus final_status) = 0;

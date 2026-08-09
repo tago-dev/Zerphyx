@@ -168,6 +168,73 @@ TEST_CASE("a session id cannot escape the journal directory",
     REQUIRE(path.filename().string().find("..") == std::string::npos);
 }
 
+TEST_CASE("a crashed journal can be reopened and closed", "[platform][journal][crash]") {
+    ScratchDir scratch;
+
+    {
+        FileJournal journal{scratch.path()};
+        REQUIRE(journal.begin("session-resume", "standard").success());
+        REQUIRE(journal.append_all(sample_plan()).success());
+        REQUIRE(journal.mark(0, MutationStatus::Applied).success());
+    }
+
+    // A fresh object, as a restarted service would have: no handle, no state.
+    FileJournal restarted{scratch.path()};
+    REQUIRE(restarted.load_incomplete().size() == 1);
+
+    REQUIRE(restarted.resume("session-resume").success());
+    REQUIRE(restarted.mark(0, MutationStatus::Reverted).success());
+    REQUIRE(restarted.commit(SessionStatus::Recovered).success());
+
+    // Convergence: the whole point. A third start must find nothing left to do.
+    FileJournal next_start{scratch.path()};
+    REQUIRE(next_start.load_incomplete().empty());
+}
+
+TEST_CASE("resume discards a torn tail before appending",
+          "[platform][journal][crash]") {
+    ScratchDir scratch;
+    std::filesystem::path path;
+
+    {
+        FileJournal journal{scratch.path()};
+        REQUIRE(journal.begin("session-torn-resume", "standard").success());
+        path = journal.current_path();
+        REQUIRE(journal.append_all(sample_plan()).success());
+        REQUIRE(journal.mark(0, MutationStatus::Applied).success());
+    }
+
+    // Cut the last mark in half, as a crash mid-write would.
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 3);
+
+    FileJournal restarted{scratch.path()};
+    REQUIRE(restarted.resume("session-torn-resume").success());
+    REQUIRE(restarted.commit(SessionStatus::Recovered).success());
+
+    // Appending after the torn bytes instead of truncating them would leave
+    // the commit record behind a stop point the decoder never gets past, so
+    // the session would look uncommitted forever.
+    FileJournal next_start{scratch.path()};
+    REQUIRE(next_start.load_incomplete().empty());
+}
+
+TEST_CASE("resume refuses a journal that is missing or already closed",
+          "[platform][journal]") {
+    ScratchDir scratch;
+
+    FileJournal journal{scratch.path()};
+    REQUIRE_FALSE(journal.resume("never-existed").success());
+
+    REQUIRE(journal.begin("already-done", "standard").success());
+    REQUIRE(journal.append_all(sample_plan()).success());
+    REQUIRE(journal.commit(SessionStatus::Committed).success());
+
+    // Reopening a committed session would append a second commit record to a
+    // finished history.
+    FileJournal reopener{scratch.path()};
+    REQUIRE_FALSE(reopener.resume("already-done").success());
+}
+
 TEST_CASE("prune keeps committed journals and never deletes incomplete ones",
           "[platform][journal]") {
     ScratchDir scratch;

@@ -242,6 +242,81 @@ ActionResult FileJournal::mark(std::size_t index, core::MutationStatus status) {
                                 core::to_string(status));
 }
 
+ActionResult FileJournal::resume(const std::string& session_id) {
+    close();
+    session_id_ = session_id;
+    seq_ = 0;
+
+    const std::filesystem::path path = current_path();
+
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        session_id_.clear();
+        return ActionResult::fail("journal_resume",
+                                  "no journal at " + path.string() + " to resume");
+    }
+
+    // Decode before opening for write. We need two things from the existing
+    // contents: where the readable records end, and how many there were.
+    const core::DecodedJournal decoded = core::JournalCodec::decode(read_whole_file(path));
+    if (decoded.header.session_id.empty()) {
+        session_id_.clear();
+        return ActionResult::fail("journal_resume",
+                                  "journal at " + path.string() + " has no usable header");
+    }
+    if (decoded.committed) {
+        session_id_.clear();
+        return ActionResult::fail("journal_resume",
+                                  "session " + session_id + " is already committed");
+    }
+
+    // OPEN_EXISTING, never CREATE_*: resuming a journal that is not there must
+    // fail loudly rather than silently start an empty one, which would look
+    // like a session with nothing to undo.
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                    OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH,
+                                    nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        session_id_.clear();
+        return ActionResult::fail("journal_resume", "could not open " + path.string() + ": " +
+                                                        last_error_text(error));
+    }
+    handle_ = file;
+
+    // Cut the torn tail off before appending anything.
+    //
+    // A crash during a write leaves a partial record. Appending after it would
+    // put the recovery marks and the commit record behind bytes the decoder
+    // stops at -- so the next start would read the journal as uncommitted
+    // again and replay the whole session a second time. Truncating here is
+    // what makes recovery converge.
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(decoded.valid_bytes);
+    if (SetFilePointerEx(as_handle(handle_), position, nullptr, FILE_BEGIN) == 0 ||
+        SetEndOfFile(as_handle(handle_)) == 0) {
+        const DWORD error = GetLastError();
+        close();
+        session_id_.clear();
+        return ActionResult::fail("journal_resume",
+                                  "could not truncate " + path.string() + " to " +
+                                      std::to_string(decoded.valid_bytes) +
+                                      " bytes: " + last_error_text(error));
+    }
+
+    // Continue the sequence rather than restarting it, so a resumed journal
+    // does not end up with two records numbered 0.
+    seq_ = static_cast<std::uint16_t>(decoded.record_count);
+
+    return ActionResult::ok("journal_resume",
+                            "resumed " + path.string() + " at " +
+                                std::to_string(decoded.valid_bytes) + " bytes" +
+                                (decoded.truncated
+                                     ? " (discarded torn tail: " + decoded.truncation_reason + ")"
+                                     : ""));
+}
+
 ActionResult FileJournal::commit(core::SessionStatus final_status) {
     ActionResult result =
         write_durable(core::JournalCodec::encode_commit(seq_++, final_status),
