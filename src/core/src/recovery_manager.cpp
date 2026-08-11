@@ -23,24 +23,50 @@ RecoveryReport RecoveryManager::recover_if_needed() {
                  " incomplete session(s); starting recovery");
 
     for (auto& session : incomplete) {
-        const std::size_t applied = session.applied_count();
+        // Reopen before writing anything. The journal object was constructed
+        // by this process; the session it is about to close was written by a
+        // dead one, so there is no open handle for it yet. Skipping this makes
+        // every recovery write fail silently and the session replay on every
+        // subsequent start.
+        ActionResult resumed = journal_.resume(session.id);
+        if (!resumed.success()) {
+            report.sessions_failed++;
+            report.results.push_back(resumed);
+            report.results.push_back(ActionResult::fail(
+                "recovery", "Could not reopen the journal for session " + session.id +
+                                "; it was left untouched so a later start can retry. " +
+                                resumed.message()));
+            log_.error("Recovery skipped session " + session.id + ": " + resumed.message());
+            continue;
+        }
 
-        if (applied == 0) {
-            // The journal was durable but nothing had been applied yet --
-            // the crash landed between phase 3 and phase 4. There is nothing
-            // to undo, which is exactly what write-ahead ordering buys.
+        // The only case with genuinely nothing to undo is a journal that has
+        // no mutation records at all -- the crash landed between `begin` and
+        // `append_all`, before any pre-state was durable and therefore before
+        // anything could have been applied.
+        //
+        // Deciding this on `applied_count() == 0` instead was wrong, and
+        // wrong in the most damaging direction. A status mark is written after
+        // the change it describes, so a process that died between the first
+        // apply and its mark leaves a journal reporting zero applied
+        // mutations and a machine that has already been modified. Recovery
+        // would report a clean run and restore nothing.
+        if (session.mutations.empty()) {
             report.sessions_recovered++;
             static_cast<void>(journal_.commit(SessionStatus::Recovered));
             report.results.push_back(
                 ActionResult::ok("recovery",
                                  "Session " + session.id +
-                                     " crashed before applying anything; nothing to undo")
+                                     " crashed before any pre-state was durable; "
+                                     "nothing to undo")
                     .with_new("clean"));
             continue;
         }
 
         log_.warning("Recovering session " + session.id + " with " +
-                     std::to_string(applied) + " applied mutation(s)");
+                     std::to_string(session.mutations.size()) +
+                     " journaled mutation(s), " +
+                     std::to_string(session.applied_count()) + " marked applied");
 
         TransactionOutcome outcome = transaction_.revert_session(std::move(session));
 

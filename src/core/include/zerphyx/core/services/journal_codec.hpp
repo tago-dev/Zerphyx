@@ -64,6 +64,11 @@ struct DecodedJournal {
     // stopped, rather than being rejected wholesale -- losing a whole journal
     // to one torn tail record would mean losing the ability to roll back.
     std::size_t valid_bytes{0};
+
+    // Records successfully decoded, of every type. Used by a journal that
+    // reopens a crashed file to continue its sequence numbering instead of
+    // restarting at zero and producing duplicate seq values in one file.
+    std::size_t record_count{0};
     bool truncated{false};
     std::string truncation_reason;
 };

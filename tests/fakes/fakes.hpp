@@ -148,6 +148,12 @@ public:
     std::vector<std::pair<std::size_t, MutationStatus>> marks;
     std::vector<OptimizationSession> incomplete;
 
+    // Session ids whose reopen should fail -- the "the crashed journal is
+    // gone or unreadable" case recovery has to survive without pretending it
+    // rolled anything back.
+    std::set<std::string> fail_resume_for;
+    std::vector<std::string> resumed;
+
     [[nodiscard]] int writes() const noexcept { return writes_; }
 
     [[nodiscard]] ActionResult begin(const std::string& id,
@@ -178,6 +184,17 @@ public:
             records[index].status = status;
         }
         return ActionResult::ok("journal_mark", "marked");
+    }
+
+    [[nodiscard]] ActionResult resume(const std::string& id) override {
+        if (fail_resume_for.contains(id)) {
+            return ActionResult::fail("journal_resume", "injected resume failure");
+        }
+        resumed.push_back(id);
+        session_id = id;
+        begun = true;
+        committed = false;
+        return ActionResult::ok("journal_resume", "resumed " + id);
     }
 
     [[nodiscard]] ActionResult commit(SessionStatus status) override {

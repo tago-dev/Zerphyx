@@ -141,13 +141,16 @@ bool Transaction::verify_all(std::vector<Mutation>& plan,
 // Rollback -- reverse order, every applied mutation.
 // ---------------------------------------------------------------------------
 bool Transaction::rollback(std::vector<Mutation>& plan,
-                           std::vector<ActionResult>& results) {
+                           std::vector<ActionResult>& results, RollbackScope scope) {
     bool complete = true;
 
     // Reverse order: the last thing applied is the first thing undone.
     for (std::size_t i = plan.size(); i-- > 0;) {
         auto& mutation = plan[i];
-        if (!mutation.is_applied()) {
+        const bool revert_this = scope == RollbackScope::Pessimistic
+                                     ? mutation.may_be_live()
+                                     : mutation.is_applied();
+        if (!revert_this) {
             continue;
         }
 
@@ -246,7 +249,8 @@ TransactionOutcome Transaction::run(std::vector<Mutation> plan,
 
     if (!applied || !verified) {
         outcome.rolled_back = true;
-        outcome.rollback_complete = rollback(plan, outcome.results);
+        outcome.rollback_complete =
+            rollback(plan, outcome.results, RollbackScope::AppliedOnly);
         outcome.success = false;
         outcome.session.status = SessionStatus::Failed;
         outcome.session.mutations = std::move(plan);
@@ -281,7 +285,8 @@ TransactionOutcome Transaction::run(std::vector<Mutation> plan,
                    committed.message());
 
         outcome.rolled_back = true;
-        outcome.rollback_complete = rollback(plan, outcome.results);
+        outcome.rollback_complete =
+            rollback(plan, outcome.results, RollbackScope::AppliedOnly);
         outcome.success = false;
         outcome.session.status = SessionStatus::Failed;
         outcome.session.mutations = std::move(plan);
@@ -308,15 +313,27 @@ TransactionOutcome Transaction::run(std::vector<Mutation> plan,
 // ---------------------------------------------------------------------------
 // revert_session -- deliberate rollback, and the recovery path
 // ---------------------------------------------------------------------------
+// Always pessimistic, because every caller of this reaches it with a session
+// reconstructed from a journal rather than from live memory. A journal's last
+// status mark is written after the change it describes, so a session that
+// crashed can always be one step further along than it admits: the machine
+// was modified, the mark never reached the disk.
+//
+// Trusting the recorded status here left the very first mutation of a
+// transaction permanently applied when the process died between its apply and
+// its mark -- recovery reported success and changed nothing. The crash tier
+// catches it at boundary 6 of 30.
 TransactionOutcome Transaction::revert_session(OptimizationSession session) {
     TransactionOutcome outcome;
     outcome.session = std::move(session);
     outcome.rolled_back = true;
 
     log_.info("Reverting session " + outcome.session.id + " (" +
-              std::to_string(outcome.session.applied_count()) + " applied mutations)");
+              std::to_string(outcome.session.applied_count()) +
+              " marked applied; reverting every mutation that could be live)");
 
-    outcome.rollback_complete = rollback(outcome.session.mutations, outcome.results);
+    outcome.rollback_complete =
+        rollback(outcome.session.mutations, outcome.results, RollbackScope::Pessimistic);
     outcome.success = outcome.rollback_complete;
     outcome.session.status =
         outcome.rollback_complete ? SessionStatus::Restored : SessionStatus::Failed;

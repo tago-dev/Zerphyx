@@ -105,6 +105,21 @@ struct Mutation {
         return status == MutationStatus::Applied || status == MutationStatus::Verified;
     }
 
+    // True when this mutation might be live on the machine right now.
+    //
+    // Recovery must use this rather than `is_applied()`. The status mark is
+    // written to the journal AFTER the change lands, so there is always a
+    // window where the system has been modified but the journal still says
+    // Captured. A crash inside that window is not rare -- it is one boundary
+    // out of every four in a plan.
+    //
+    // Being pessimistic is free: `before` has been durable since append_all,
+    // so reverting a mutation that never landed just writes back the value
+    // that is already there. Being optimistic loses the change forever.
+    [[nodiscard]] bool may_be_live() const noexcept {
+        return status != MutationStatus::Planned && status != MutationStatus::Reverted;
+    }
+
     // True when applying would not change anything. The policy engine still
     // emits these so the journal records that the state was inspected.
     [[nodiscard]] bool is_noop() const noexcept {

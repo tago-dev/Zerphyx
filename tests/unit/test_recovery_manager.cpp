@@ -92,9 +92,21 @@ TEST_CASE("a crashed session is rolled back from the journal alone", "[recovery]
     REQUIRE_FALSE(fixture.system.has("reg:absent"));
 }
 
-TEST_CASE("a session that crashed before applying anything needs no undo",
+// Recovery reverts a Captured mutation too, and that is not wasted work --
+// it is the only correct thing to do. The journal records a status AFTER the
+// change it describes, so "Captured" means "not applied, OR applied and the
+// mark never reached the disk". Those two are indistinguishable from the
+// journal alone.
+//
+// Reverting the first costs nothing: `before` was read from the live system
+// and nothing has touched it since, so writing it back is a no-op. Skipping
+// the second leaves the machine permanently modified with no record of it.
+TEST_CASE("a session that crashed before applying anything is reverted harmlessly",
           "[recovery]") {
     Fixture fixture;
+
+    // The live machine still holds the pre-state, because nothing was applied.
+    fixture.system.seed("active_scheme", std::string{"balanced-guid"});
     const auto before = fixture.system.snapshot();
 
     OptimizationSession session = Fixture::crashed_session();
@@ -110,16 +122,21 @@ TEST_CASE("a session that crashed before applying anything needs no undo",
 
     REQUIRE(report.clean());
     REQUIRE(report.sessions_recovered == 1);
-    REQUIRE(fixture.power.reverted.empty());
+
+    // It did revert them -- pessimism is the point.
+    REQUIRE(fixture.power.reverted == std::vector<std::string>{"active_scheme"});
+
+    // And it changed nothing, which is why the pessimism is free.
     REQUIRE(fixture.system.snapshot() == before);
 }
 
-TEST_CASE("a partially applied session reverts only what landed", "[recovery]") {
+TEST_CASE("a partially applied session reverts everything that could be live",
+          "[recovery]") {
     Fixture fixture;
     fixture.system.seed("active_scheme", std::string{"high-performance-guid"});
 
     OptimizationSession session = Fixture::crashed_session();
-    session.mutations[1].status = MutationStatus::Captured;  // never applied
+    session.mutations[1].status = MutationStatus::Captured;  // not marked applied
     fixture.journal.incomplete.push_back(session);
 
     Transaction transaction{fixture.adapters, fixture.journal, fixture.log, fixture.clock};
@@ -128,8 +145,15 @@ TEST_CASE("a partially applied session reverts only what landed", "[recovery]") 
     const RecoveryReport report = manager.recover_if_needed();
 
     REQUIRE(report.clean());
+
+    // Reverse order, and the Captured one is included: it may have landed on
+    // the machine with its mark lost to the crash.
+    REQUIRE(fixture.registry.reverted == std::vector<std::string>{"reg:absent"});
     REQUIRE(fixture.power.reverted == std::vector<std::string>{"active_scheme"});
-    REQUIRE(fixture.registry.reverted.empty());
+
+    REQUIRE(fixture.system.get("active_scheme") ==
+            MutationValue{std::string{"balanced-guid"}});
+    REQUIRE_FALSE(fixture.system.has("reg:absent"));
 }
 
 TEST_CASE("a failed recovery is reported, not hidden", "[recovery]") {
@@ -153,6 +177,76 @@ TEST_CASE("a failed recovery is reported, not hidden", "[recovery]") {
         }
     }
     REQUIRE(manual_verification_requested);
+}
+
+// The journal a crashed session left behind was written by a process that no
+// longer exists, so the journal object doing the recovery holds no handle for
+// it. If recovery does not reopen the file first, every write it makes fails:
+// the session never gets a commit record, the next start finds it incomplete
+// again, and it is reverted once more on every boot -- overwriting whatever
+// the user has set by hand since.
+TEST_CASE("a recovered session is reopened and closed so it is not replayed",
+          "[recovery]") {
+    Fixture fixture;
+    fixture.system.seed("active_scheme", std::string{"high-performance-guid"});
+    fixture.system.seed("reg:absent", std::uint32_t{1});
+    fixture.journal.incomplete.push_back(Fixture::crashed_session());
+
+    Transaction transaction{fixture.adapters, fixture.journal, fixture.log, fixture.clock};
+    RecoveryManager manager{fixture.journal, transaction, fixture.log};
+
+    const RecoveryReport report = manager.recover_if_needed();
+
+    REQUIRE(report.clean());
+    REQUIRE(fixture.journal.resumed == std::vector<std::string>{"crashed-1"});
+    REQUIRE(fixture.journal.committed);
+}
+
+TEST_CASE("a session that crashed before applying anything is still closed",
+          "[recovery]") {
+    Fixture fixture;
+
+    OptimizationSession session = Fixture::crashed_session();
+    for (auto& mutation : session.mutations) {
+        mutation.status = MutationStatus::Captured;
+    }
+    fixture.journal.incomplete.push_back(session);
+
+    Transaction transaction{fixture.adapters, fixture.journal, fixture.log, fixture.clock};
+    RecoveryManager manager{fixture.journal, transaction, fixture.log};
+
+    const RecoveryReport report = manager.recover_if_needed();
+
+    REQUIRE(report.clean());
+
+    // Nothing to undo, but the journal still has to be closed -- otherwise
+    // this session is rediscovered as incomplete on every single start.
+    REQUIRE(fixture.journal.resumed == std::vector<std::string>{"crashed-1"});
+    REQUIRE(fixture.journal.committed);
+}
+
+TEST_CASE("a journal that cannot be reopened fails loudly instead of pretending",
+          "[recovery]") {
+    Fixture fixture;
+    fixture.system.seed("active_scheme", std::string{"high-performance-guid"});
+    fixture.journal.incomplete.push_back(Fixture::crashed_session());
+    fixture.journal.fail_resume_for.insert("crashed-1");
+
+    Transaction transaction{fixture.adapters, fixture.journal, fixture.log, fixture.clock};
+    RecoveryManager manager{fixture.journal, transaction, fixture.log};
+
+    const RecoveryReport report = manager.recover_if_needed();
+
+    REQUIRE_FALSE(report.clean());
+    REQUIRE(report.sessions_failed == 1);
+    REQUIRE(report.sessions_recovered == 0);
+
+    // Crucially: nothing was reverted. Rolling back without being able to
+    // record that we did would leave the journal claiming the mutations are
+    // still applied, so the next start would revert them a second time.
+    REQUIRE(fixture.power.reverted.empty());
+    REQUIRE(fixture.system.get("active_scheme") ==
+            MutationValue{std::string{"high-performance-guid"}});
 }
 
 TEST_CASE("multiple crashed sessions are all processed", "[recovery]") {

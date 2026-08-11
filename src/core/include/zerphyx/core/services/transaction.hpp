@@ -49,6 +49,24 @@ private:
     std::map<MutationKind, IMutationAdapter*> adapters_;
 };
 
+// Which mutations a rollback walks over.
+//
+// The distinction exists because the two callers know different things. A
+// rollback inside a live transaction has the in-memory status of every
+// mutation and knows exactly what it applied. A rollback driven by a journal
+// read off the disk does not: the journal is written after the fact, so its
+// last mark may be one step behind what actually happened to the machine.
+enum class RollbackScope {
+    // Only what is recorded as Applied or Verified. Correct when the status
+    // comes from this process's own memory.
+    AppliedOnly,
+
+    // Everything that has not already been reverted, whatever the recorded
+    // status. Correct -- and necessary -- when the status comes from a journal
+    // written by a process that died.
+    Pessimistic,
+};
+
 struct TransactionOutcome {
     bool success{false};
     SessionStatus status{SessionStatus::Failed};
@@ -83,10 +101,10 @@ private:
     [[nodiscard]] bool verify_all(std::vector<Mutation>& plan,
                                   std::vector<ActionResult>& results);
 
-    // Walks backward over `plan`, reverting everything marked Applied.
+    // Walks backward over `plan`, reverting everything `scope` selects.
     // Returns true only if every revert succeeded.
     [[nodiscard]] bool rollback(std::vector<Mutation>& plan,
-                                std::vector<ActionResult>& results);
+                                std::vector<ActionResult>& results, RollbackScope scope);
 
     const AdapterRegistry& adapters_;
     IJournal& journal_;
