@@ -99,12 +99,13 @@ Zerphyx runs as two processes with different privileges:
 
 ```
 Zerphyx.exe          named pipe          zerphyxd.exe
-(Qt 6, medium IL) ◄──────────────────►  (Windows service, LocalSystem)
+(Slint, medium IL) ◄─────────────────►  (Windows service, LocalSystem)
 no UAC prompt        ACL + Authenticode   owns all system mutation
 ```
 
-The service is the only component that can change the system. The UI cannot
-link the platform layer, so it physically cannot touch the registry.
+The service is the only component that can change the system. The UI crate
+does not depend on the platform crate, so it physically cannot touch the
+registry.
 
 Internally the service follows Clean Architecture:
 
@@ -116,9 +117,22 @@ application → domain ← platform
 - Platform implements those ports with Win32 APIs
 - Application orchestrates use cases and transaction boundaries
 
-The dependency rule is enforced by the build graph, not by convention.
+The dependency rule is enforced by the Cargo crate graph, not by convention:
+the core crate declares no dependencies and contains no `unsafe` code.
 
 See `ARCHITECTURE.md` for the full technical documentation.
+
+---
+
+## Project Status
+
+Zerphyx is being rewritten in Rust. This README describes the target (v2).
+
+| Version | Language | Status |
+|---|---|---|
+| v1 | Python / PyQt6 | Shipping today |
+| v2 (first attempt) | C++20 | Core, journal and Win32 adapters done; being ported to Rust |
+| v2 | Rust | In progress --- see `MIGRATION.md` |
 
 ---
 
@@ -126,15 +140,17 @@ See `ARCHITECTURE.md` for the full technical documentation.
 
 ```
 zerphyx/
-├── src/
-│   ├── core/        zerphyx-core      (domain + application, no Win32)
-│   ├── platform/    zerphyx-platform  (Win32 adapters)
-│   ├── ipc/         zerphyx-ipc       (named pipe protocol)
-│   ├── svc/         zerphyxd.exe      (Windows service, LocalSystem)
-│   ├── ui/          Zerphyx.exe       (Qt 6 client, no elevation)
-│   └── cli/         zerphyx-cli.exe   (headless client)
-├── tests/           unit · platform · crash
-├── installer/       WiX
+├── crates/
+│   ├── zerphyx-core/      domain + application (no dependencies, no unsafe)
+│   ├── zerphyx-platform/  Win32 adapters, file journal
+│   ├── zerphyx-ipc/       named pipe protocol
+│   ├── zerphyx-testkit/   in-memory fakes for tests
+│   ├── zerphyxd/          zerphyxd.exe      (Windows service, LocalSystem)
+│   ├── zerphyx-ui/        Zerphyx.exe       (Slint client, no elevation)
+│   └── zerphyx-cli/       zerphyx-cli.exe   (headless client)
+├── policy/policy.toml     canonical policy table
+├── tests/                 platform · crash
+├── installer/             WiX (MSI)
 └── docs/
 ```
 
@@ -146,7 +162,8 @@ Every session writes an append-only journal to
 `%ProgramData%\Zerphyx\journal\<session-uuid>.zjl`, CRC-protected per record.
 
 On service start, any journal without a commit record is replayed backward:
-every mutation marked applied is reverted, in reverse order. Because the
+every mutation that may have landed is reverted, in reverse order, after its
+target is checked against the policy table. Because the
 service starts at boot, this runs even if the user never opens the UI again.
 
 System state is never left in an unknown condition.
@@ -158,24 +175,25 @@ System state is never left in an unknown condition.
 Requirements:
 
 - Windows 10 21H2 or later / Windows 11
-- Visual Studio 2022 (MSVC 19.4x) with the C++ workload
-- CMake 3.28+ and Ninja
-- vcpkg (manifest mode --- dependencies resolve from `vcpkg.json`)
+- Rust stable (the exact version is pinned in `rust-toolchain.toml`) with
+  the `x86_64-pc-windows-msvc` target
+- Visual Studio 2022 Build Tools (MSVC linker and Windows SDK)
+- WiX Toolset, only to build the installer
 
 ```
-cmake --preset windows-release
-cmake --build --preset windows-release
-ctest --preset unit
+cargo build --release
+cargo test -p zerphyx-core
 ```
 
-The `unit` test tier needs no administrator rights and no Windows-specific
-state. Adapter and crash-recovery tests (`ctest --preset platform`) mutate
-real system state and are intended for a VM snapshot.
+The core test tier needs no administrator rights and no Windows-specific
+state; it also runs on Linux. Adapter and crash-recovery tests
+(`cargo test --features platform-tests`) mutate real system state and are
+intended for a VM snapshot.
 
 Installing the service requires an elevated prompt:
 
 ```
-.\build\windows-release\installer\Zerphyx.msi
+.\target\wix\Zerphyx.msi
 ```
 
 ---
@@ -191,9 +209,10 @@ Installing the service requires an elevated prompt:
 ## Roadmap
 
 **v2.0** --- Native rewrite
-- C++20 core with a write-ahead transactional journal
+- Rust core with a write-ahead transactional journal
 - Privilege-separated service and client
-- Qt 6 UI at parity with v1
+- Slint UI at parity with v1
+- MSI installer that registers the service
 
 **v2.1**
 - Multi-game optimization profiles
