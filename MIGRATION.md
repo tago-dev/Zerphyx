@@ -147,7 +147,7 @@ reference for R2. The whole C++ tree was removed during R2 (see below).
 
 ---
 
-## Phase R2 — Journal + platform (in progress)
+## Phase R2 — Journal + platform (done)
 
 Real disk, real Win32, built on the `windows` and `windows-service` crates.
 
@@ -379,12 +379,8 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > key and sleeper. Unelevated the feature build fails on its elevation
 > check; the CI runner runs it (step "Crash gate with a real service").
 >
-> **What keeps R2 open:**
->
-> - **The service sweep has not run yet.** Its first execution is the CI
->   run of the PR that adds it; locally only the unelevated gate, the
->   elevation refusal and the dispatcher's refusal to run outside the SCM
->   were checked.
+> **R2 exit criterion met.** The service sweep passed on its first run
+> (PR #11, elevated CI step, about 8 s): every boundary, every adapter.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
