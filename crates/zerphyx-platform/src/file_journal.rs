@@ -36,12 +36,19 @@ const MAX_SESSION_ID_LENGTH: usize = 128;
 /// Not `%APPDATA%`: the service runs as LocalSystem and has no meaningful
 /// user profile. This is a breaking change from v1 and the installer
 /// migrates it.
+///
+/// The service secures it with
+/// [`prepare_data_directory`](crate::data_directory::prepare_data_directory)
+/// before using it; see `data_directory.rs`.
 #[must_use]
 pub fn default_journal_directory() -> PathBuf {
-    known_program_data()
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
-        .join("Zerphyx")
-        .join("journal")
+    program_data().join("Zerphyx").join("journal")
+}
+
+/// `%ProgramData%`, from the known-folder API, or its usual location if
+/// that fails.
+pub(crate) fn program_data() -> PathBuf {
+    known_program_data().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
 }
 
 fn known_program_data() -> Option<PathBuf> {

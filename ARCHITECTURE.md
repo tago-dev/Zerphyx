@@ -154,6 +154,7 @@ zerphyx/
 │   │       ├── privilege_adapter.rs  # token inspection
 │   │       ├── process_watcher/      # ETW + Toolhelp polling + fallback; replaces WMI
 │   │       ├── file_journal.rs       # write-ahead log on disk
+│   │       ├── data_directory.rs     # %ProgramData%\Zerphyx ACL: owner, protected DACL, no junctions
 │   │       ├── policy_loader.rs      # policy.toml → PolicyTable
 │   │       ├── cleanup_adapter.rs
 │   │       └── event_log_sink.rs     # Windows Event Log + rotating file

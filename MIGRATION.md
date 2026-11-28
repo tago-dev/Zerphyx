@@ -337,9 +337,33 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > (detection, replacing a leftover session, losing the session mid-run)
 > run only elevated. CI sets `ZERPHYX_EXPECT_ELEVATED=1` on the Windows
 > job, which makes "not elevated" a failure, so they cannot pass there by
-> being skipped. **They had not run when this was written** -- the
-> development shell is not elevated; their first execution is the CI run
-> of the change that added them.
+> being skipped. The development shell is not elevated, so their first
+> execution was CI (PR #8), where all of them passed; the elevated
+> service tests likewise passed on their first CI run (PR #9).
+>
+> **Data directory ACL (`data_directory.rs`).** `prepare_data_directory`
+> creates `%ProgramData%\Zerphyx` and `journal`, makes `Administrators`
+> the owner of both and applies a protected DACL --
+> `SYSTEM` and `Administrators` full control, `Users` read and list,
+> inherited by everything created inside (SECURITY.md). Any user can
+> create folders in `%ProgramData%`, which shapes the code:
+>
+> - Squatting: whoever creates the folder first owns it and could undo
+>   the DACL, so securing also takes ownership for `Administrators`.
+>   Unelevated, that fails loudly instead of leaving the folder as it was.
+> - Junctions: a junction at `Zerphyx` would make a path-based
+>   `SetNamedSecurityInfoW` rewrite the *target's* ACL. The folder is
+>   opened with `FILE_FLAG_OPEN_REPARSE_POINT`, refused if it is a reparse
+>   point, and secured through that handle, so nothing can be swapped
+>   between the check and the change. A test plants a junction and checks
+>   the target is untouched; with the flag removed it fails (checked).
+>
+> Unelevated, the tests apply the DACL to a temp folder and check that a
+> standard user can no longer write there but can still list it; the
+> elevated test (CI) checks ownership, the DACL on both folders and that
+> children inherit exactly the three entries. The service calls this at
+> start (R3) and the installer at install (R5); `FileJournal` does not,
+> since its tests use temp folders.
 >
 > **What keeps R2 open:**
 >
@@ -349,9 +373,6 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 >   gate with a throwaway service is the remaining piece. The elevated,
 >   disposable CI runner can host it; it needs a service binary that
 >   really starts and stops (a `cmd.exe` placeholder does not).
-> - The elevated `platform-tests` service tests now run in CI; their
->   first run is the change that added the step.
-> - The `%ProgramData%` ACL.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
@@ -366,7 +387,7 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 - `process_watcher` replacing the WMI watcher: ETW called directly through the
   `windows` crate (not `ferrisetw`, decided in R2), with a Toolhelp polling
   fallback behind the same trait
-- ACL setup for `%ProgramData%\Zerphyx\`
+- ACL setup for `%ProgramData%\Zerphyx\` (`data_directory.rs`, done)
 
 Each adapter lands with a platform test that applies and reverts for real on
 a VM snapshot (port of `tests/platform/*.cpp`).
