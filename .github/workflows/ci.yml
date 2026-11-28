@@ -65,6 +65,14 @@ jobs:
           ZERPHYX_EXPECT_ELEVATED: "1"
         run: cargo test --workspace --locked
 
+      # Tests that change the machine: they create and delete a throwaway
+      # Windows service. Gated behind a feature so they never run on a
+      # developer's machine by accident; the hosted runner is elevated and
+      # discarded after the job, which is exactly the "VM snapshot" these
+      # tests were written for. Without elevation they fail on their gate.
+      - name: Platform tests (elevated, mutating)
+        run: cargo test -p zerphyx-platform --features platform-tests --test service_adapter --locked
+
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).
   #

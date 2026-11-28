@@ -173,10 +173,15 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > The mutating service tests sit behind `--features platform-tests` and
 > need an elevated shell: they create a throwaway demand-start service,
 > round-trip its start type, check that stopping a stopped service is a
-> no-op, and delete it. They compile and clippy-check, but **have not run
-> yet** (the development shell is not elevated); without elevation they
-> fail on their gate rather than pass vacuously. Stopping and starting a
-> real service process stays with the elevated crash tier on a VM.
+> no-op, and delete it. Without elevation they fail on their gate rather
+> than pass vacuously. The development shell is not elevated, so they run
+> in CI instead: the GitHub Windows runner is elevated and discarded after
+> each job -- the "VM snapshot" they were written for -- and the Windows
+> job runs them as a separate step. Before their first run, a review found
+> that both used the same service name while running in parallel (one
+> test's setup would have deleted the other's service); each now gets its
+> own. Stopping and starting a real service process stays with the crash
+> tier.
 >
 > `policy_loader.rs` (`serde` + `toml`) is the one module of the crate
 > that needs no Win32, so it builds on every OS and the Linux job loads
@@ -341,9 +346,11 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > - **Services are not in the gate.** Stopping, starting and reconfiguring
 >   a service need elevation and belong on a VM snapshot; the exit
 >   criterion says "every adapter". A `platform-tests` variant of the
->   gate with a throwaway service is the remaining piece.
-> - The elevated `platform-tests` run of the service adapter tests has
->   not happened yet.
+>   gate with a throwaway service is the remaining piece. The elevated,
+>   disposable CI runner can host it; it needs a service binary that
+>   really starts and stops (a `cmd.exe` placeholder does not).
+> - The elevated `platform-tests` service tests now run in CI; their
+>   first run is the change that added the step.
 > - The `%ProgramData%` ACL.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,

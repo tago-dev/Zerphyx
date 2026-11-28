@@ -158,14 +158,20 @@ mod elevated {
     };
     use windows::core::{HSTRING, PCWSTR, w};
 
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
     use zerphyx_platform::service_adapter::SERVICE_DEMAND_START as DEMAND;
 
-    const THROWAWAY: &str = "ZerphyxPlatformTestSvc";
-
     /// Creates a demand-start service that is never started, and deletes it
     /// on drop. Its binary is never run, so it changes nothing else.
-    struct ThrowawayService;
+    ///
+    /// Each test gets its own name: the tests run in parallel, and with a
+    /// shared name one test's setup would delete the service another test is
+    /// still using.
+    struct ThrowawayService {
+        name: String,
+    }
 
     fn close(handle: SC_HANDLE) {
         // SAFETY: `handle` is a live SCM or service handle, closed once.
@@ -174,19 +180,25 @@ mod elevated {
 
     impl ThrowawayService {
         fn create() -> Self {
-            Self::remove();
+            static COUNTER: AtomicU32 = AtomicU32::new(0);
+            let name = format!(
+                "ZerphyxPlatformTestSvc-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            );
+            remove(&name);
             // SAFETY: local SCM; the handles are closed below.
             let manager = unsafe {
                 OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CREATE_SERVICE)
             }
             .unwrap();
-            let name = HSTRING::from(THROWAWAY);
+            let wide = HSTRING::from(name.as_str());
             // SAFETY: every string is NUL-terminated and outlives the call.
             let service = unsafe {
                 CreateServiceW(
                     manager,
-                    &name,
-                    &name,
+                    &wide,
+                    &wide,
                     0x000F_01FF, // SERVICE_ALL_ACCESS
                     SERVICE_WIN32_OWN_PROCESS,
                     SERVICE_DEMAND_START,
@@ -202,30 +214,36 @@ mod elevated {
             .unwrap();
             close(service);
             close(manager);
-            Self
+            Self { name }
         }
+    }
 
-        fn remove() {
-            // SAFETY: local SCM; handles are closed below. Failure means
-            // there was nothing to remove.
-            let Ok(manager) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), 0xF003F) })
-            else {
-                return;
-            };
-            let name = HSTRING::from(THROWAWAY);
-            // SAFETY: `name` outlives the call; DELETE access is 0x10000.
-            if let Ok(service) = unsafe { OpenServiceW(manager, &name, 0x0001_0000) } {
-                // SAFETY: `service` was opened with DELETE access.
-                let _ = unsafe { DeleteService(service) };
-                close(service);
-            }
-            close(manager);
+    /// Deletes the service `name`. Failure means there was nothing to remove.
+    fn remove(name: &str) {
+        // SAFETY: local SCM; handles are closed below.
+        let Ok(manager) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), 0xF003F) })
+        else {
+            return;
+        };
+        let name = HSTRING::from(name);
+        // SAFETY: `name` outlives the call; DELETE access is 0x10000.
+        if let Ok(service) = unsafe { OpenServiceW(manager, &name, 0x0001_0000) } {
+            // SAFETY: `service` was opened with DELETE access.
+            let _ = unsafe { DeleteService(service) };
+            close(service);
         }
+        close(manager);
+    }
+
+    /// Asserts success, showing the adapter's message when it fails --
+    /// these tests only run on the CI runner, so the log is all there is.
+    fn succeeds(result: zerphyx_core::ActionResult) {
+        assert!(result.success(), "{result}");
     }
 
     impl Drop for ThrowawayService {
         fn drop(&mut self) {
-            Self::remove();
+            remove(&self.name);
         }
     }
 
@@ -235,19 +253,19 @@ mod elevated {
             PrivilegeAdapter.is_elevated(),
             "platform-tests needs an elevated shell"
         );
-        let _service = ThrowawayService::create();
+        let service = ThrowawayService::create();
         let mut adapter = ServiceStartTypeAdapter;
 
-        let mut mutation = start_type(THROWAWAY, MutationValue::Dword(SERVICE_DISABLED));
-        assert!(adapter.capture(&mut mutation).success());
+        let mut mutation = start_type(&service.name, MutationValue::Dword(SERVICE_DISABLED));
+        succeeds(adapter.capture(&mut mutation));
         assert_eq!(mutation.before, MutationValue::Dword(DEMAND));
 
-        assert!(adapter.apply(&mutation).success());
-        assert!(adapter.verify(&mutation).success());
+        succeeds(adapter.apply(&mutation));
+        succeeds(adapter.verify(&mutation));
 
-        assert!(adapter.revert(&mutation).success());
-        let mut recheck = start_type(THROWAWAY, MutationValue::Dword(DEMAND));
-        assert!(adapter.capture(&mut recheck).success());
+        succeeds(adapter.revert(&mutation));
+        let mut recheck = start_type(&service.name, MutationValue::Dword(DEMAND));
+        succeeds(adapter.capture(&mut recheck));
         assert_eq!(recheck.before, MutationValue::Dword(DEMAND));
     }
 
@@ -257,17 +275,17 @@ mod elevated {
             PrivilegeAdapter.is_elevated(),
             "platform-tests needs an elevated shell"
         );
-        let _service = ThrowawayService::create();
+        let service = ThrowawayService::create();
         let mut adapter = ServiceRunStateAdapter;
 
-        let mut mutation = run_state(THROWAWAY, "stopped");
-        assert!(adapter.capture(&mut mutation).success());
+        let mut mutation = run_state(&service.name, "stopped");
+        succeeds(adapter.capture(&mut mutation));
         assert_eq!(mutation.before, MutationValue::from("stopped"));
 
         let applied = adapter.apply(&mutation);
         assert!(applied.success(), "{applied}");
         assert_eq!(applied.new_value(), Some("noop"));
-        assert!(adapter.verify(&mutation).success());
-        assert!(adapter.revert(&mutation).success());
+        succeeds(adapter.verify(&mutation));
+        succeeds(adapter.revert(&mutation));
     }
 }
