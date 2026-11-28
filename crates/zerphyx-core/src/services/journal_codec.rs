@@ -16,7 +16,8 @@
 //! The CRC covers type, seq and payload -- not the length prefix, which is
 //! what lets a torn write be detected rather than trusted.
 //!
-//! Byte-compatible with the C++ implementation (`src/core/src/journal_codec.cpp`)
+//! Byte-compatible with the C++ implementation (tag `cpp-reference`; pinned by
+//! the golden files in `tests/fixtures/cpp_journals/`)
 //! with two deliberate tightenings, both of which can only reject input the
 //! C++ decoder would have misread:
 //!

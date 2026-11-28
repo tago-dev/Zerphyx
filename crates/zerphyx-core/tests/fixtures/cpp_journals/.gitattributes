@@ -1,0 +1,3 @@
+# Golden files: their bytes are the assertion. Never let line-ending
+# conversion touch them on any checkout.
+* -text

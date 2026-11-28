@@ -209,8 +209,8 @@ locks the table into the Rust core.
 ## Addendum — timer resolution (November 2026)
 
 Every profile in v1 enables `high_resolution_timer`, which calls
-`timeBeginPeriod(1)` in the Zerphyx process. The C++ v2 adapter calls
-`NtSetTimerResolution` from the service instead.
+`timeBeginPeriod(1)` in the Zerphyx process. The v2 adapter (C++, now
+Rust) calls the same documented API from the service, not `NtSetTimerResolution`.
 
 Microsoft's documentation for
 [`timeBeginPeriod`](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod)

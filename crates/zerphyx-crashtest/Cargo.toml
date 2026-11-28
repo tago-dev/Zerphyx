@@ -1,0 +1,46 @@
+[package]
+name = "zerphyx-crashtest"
+description = "The R2 exit gate: kill a real transaction at every mutation boundary and prove recovery restores the machine. Test-only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Two artifacts by necessity: `zerphyx-crash-harness` is the process that
+# dies (TerminateProcess -- no unwinding, no destructors, no flush), and
+# tests/crash.rs drives it. A crash is only faithful in a separate process.
+[[bin]]
+name = "zerphyx-crash-harness"
+path = "src/bin/harness.rs"
+
+[dependencies]
+zerphyx-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+zerphyx-platform.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+# Same table as zerphyx-platform (see the note there): the scratch-state
+# reader uses raw Win32, deliberately not the adapters under test.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"

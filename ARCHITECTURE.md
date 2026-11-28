@@ -55,8 +55,9 @@ product, not general language preference:
 - **Footprint.** No interpreter, no Qt runtime. The service and CLI are
   single static executables; the UI ships no framework DLLs.
 
-The C++ code is the reference for design and tests during the port and is
-removed once the Rust implementation reaches parity. See `MIGRATION.md`.
+The C++ code was the reference for design and tests during the port. It was
+removed once the Rust crash gate passed; it remains available at the git tag
+`cpp-reference`. See `MIGRATION.md`.
 
 ---
 
@@ -149,7 +150,7 @@ zerphyx/
 │   │       ├── process_adapter.rs    # SetPriorityClass, Toolhelp enumeration
 │   │       ├── registry_adapter.rs   # RegSetValueExW + capture
 │   │       ├── service_adapter.rs    # SCM via windows-service
-│   │       ├── timer_adapter.rs      # NtSetTimerResolution
+│   │       ├── timer_adapter.rs      # timeBeginPeriod (process-scoped, documented)
 │   │       ├── privilege_adapter.rs  # token inspection
 │   │       ├── etw_process_watcher.rs# replaces the WMI watcher
 │   │       ├── file_journal.rs       # write-ahead log on disk
@@ -182,11 +183,10 @@ zerphyx/
 │   │       ├── tray.rs
 │   │       └── service_client.rs     # async wrapper over zerphyx-ipc
 │   │
-│   └── zerphyx-cli/                  # zerphyx-cli.exe
-│
-├── tests/                            # workspace-level integration tests
-│   ├── platform/                     # requires Windows + admin, VM-gated
-│   └── crash/                        # kill at every mutation boundary
+│   ├── zerphyx-cli/                  # zerphyx-cli.exe
+│   │
+│   └── zerphyx-crashtest/            # the crash gate: harness bin + driver test
+│                                     # (Cargo has no workspace-level tests)
 │
 ├── installer/
 │   └── zerphyx.wxs                   # WiX: registers the service, sets ACLs
@@ -253,7 +253,7 @@ Notable upgrades over v1:
 | `subprocess.run(["sc", ...])` + matching English text in localized output | Service Control Manager API — locale-independent |
 | WMI `__InstanceOperationEvent WITHIN 1` (≤1s latency, WMI provider CPU cost) | ETW `Microsoft-Windows-Kernel-Process`, events 1/2 (sub-ms, near-zero cost) |
 | `winreg` with in-memory backup dict | `RegSetValueExW` with pre-state written to the journal first |
-| `timeBeginPeriod` | `NtSetTimerResolution` with the actual achieved resolution reported back |
+| `timeBeginPeriod` in the UI process | `timeBeginPeriod` in the service, held and released by a journaled `Mutation` (`NtSetTimerResolution` is undocumented, so it is not used) |
 
 Every Win32 handle is wrapped in a type that implements `Drop`; no raw
 `HANDLE` or `HKEY` leaves this crate.
@@ -491,8 +491,10 @@ Commit   : a record with type == Commit, carrying the final SessionStatus
 ```
 
 All integers little-endian; `str` is a u32 length followed by UTF-8 bytes.
-The format is byte-compatible with the C++ implementation, so journals
-written by either can be read by the other during the port.
+The format is byte-compatible with the C++ implementation it was first written
+in: journals produced by the C++ codec are kept as golden files in
+`crates/zerphyx-core/tests/fixtures/cpp_journals/`, and the Rust codec must
+decode them identically and re-encode them byte for byte.
 
 The session id is a length-prefixed string, not a raw `u128`. The domain
 identifies sessions by string (`Clock::new_session_id`), and forcing that
@@ -681,11 +683,12 @@ both a sink and the client.
 | Tier | Scope | Command | Needs |
 |---|---|---|---|
 | unit | core domain + application against `zerphyx-testkit` fakes | `cargo test -p zerphyx-core` | nothing; runs on any OS in CI |
-| platform | each adapter applies and reverts for real | `cargo test -p zerphyx-platform --features platform-tests` | Windows + admin, VM snapshot |
-| crash | terminate at every mutation boundary | `cargo test --test crash --features platform-tests` | VM snapshot, gated nightly |
+| platform | each adapter applies and reverts for real | `cargo test -p zerphyx-platform` (read-only and HKCU / child-process paths); `--features platform-tests` adds the mutating service paths | Windows; the feature needs admin and a VM snapshot |
+| crash | terminate at every mutation boundary | `cargo test -p zerphyx-crashtest` | Windows, no admin (HKCU, a temp dir, a child process); runs in the Windows CI job |
 
-The C++ Catch2 suites (unit, platform, crash) are the specification for the
-Rust tests, and the Python v1 suite remains the behavioral reference — see
+The Rust tiers were ported from the C++ Catch2 suites (unit, platform,
+crash; see the `cpp-reference` tag), and the Python v1 suite remains the
+behavioral reference — see
 `MIGRATION.md`.
 
 ---

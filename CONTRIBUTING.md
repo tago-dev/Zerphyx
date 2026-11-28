@@ -230,9 +230,8 @@ Performance gain alone is not sufficient justification.
 ## Migration Status
 
 The Rust rewrite is in progress --- see `MIGRATION.md` for the phased plan
-and current position. The C++ tree under `src/` and `tests/*.cpp` is the
-reference being ported; fix bugs there only if the fix is also carried into
-the Rust port, and do not add features to it.
+and current position. The C++ reference implementation has been removed
+(git tag `cpp-reference`); all v2 work happens in the Rust workspace.
 
 During migration, **behavioral parity with v1 is the acceptance bar**. New
 optimization features are out of scope until cutover, because they destroy
@@ -243,7 +242,6 @@ the ability to test v2 against v1.
 ## Where Help Is Welcome
 
 - Journal robustness and crash-tier test coverage
-- Porting C++ tests and adapters to Rust
 - Win32 adapter implementations
 - ETW watcher hardening and the polling fallback path
 - Slint UI port (1:1 with v1 --- redesign is a separate milestone)

@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/zerphyx-core", "crates/zerphyx-testkit"]
+members = [
+    "crates/zerphyx-core",
+    "crates/zerphyx-crashtest",
+    "crates/zerphyx-platform",
+    "crates/zerphyx-testkit",
+]
 
 [workspace.package]
 version = "2.0.0-alpha.1"
@@ -12,8 +17,8 @@ publish = false
 
 # Shared lints. Every crate opts in with `[lints] workspace = true`.
 #
-# `unsafe_code = "forbid"` is overridden only by zerphyx-platform (phase R2),
-# the one crate that calls Win32. `unused_must_use = "deny"` is what turns a
+# `unsafe_code = "forbid"` is overridden only by zerphyx-platform, the one
+# crate that calls Win32 (it copies this table; see its Cargo.toml). `unused_must_use = "deny"` is what turns a
 # discarded journal result -- a real defect found in the C++ port -- into a
 # compile error instead of a review finding.
 [workspace.lints.rust]
@@ -33,9 +38,12 @@ print_stderr = "deny"
 
 [workspace.dependencies]
 zerphyx-core = { path = "crates/zerphyx-core" }
+zerphyx-platform = { path = "crates/zerphyx-platform" }
 zerphyx-testkit = { path = "crates/zerphyx-testkit" }
 proptest = "1"
+serde = { version = "1", features = ["derive"] }
 toml = "1"
+windows = "0.62"
 
 [profile.release]
 # Keep arithmetic overflow checks in release: a wrapped length or index in

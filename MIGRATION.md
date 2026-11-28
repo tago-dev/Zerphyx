@@ -10,7 +10,7 @@ The repository holds two implementations at different stages:
 | Code | LOC | Status | Fate |
 |---|---|---|---|
 | v1 — Python / PyQt6 (`domain/`, `application/`, `infrastructure/`, `ui/`) | ≈ 6,000 + 2,400 tests | **Shipping today** | Stays shippable until cutover; behavioral reference for what the user sees |
-| v2 — C++20 (`src/core`, `src/platform`, `tests/*.cpp`) | ≈ 4,400 + 3,200 tests | Phases 0–1 done, phase 2 mostly done | Reference for **design and tests**; ported to Rust, then removed |
+| v2 — C++20 (`src/core`, `src/platform`, `tests/*.cpp`) | ≈ 4,400 + 3,200 tests | Phases 0–1 done, phase 2 mostly done | Ported to Rust and **removed** in R2; kept at git tag `cpp-reference` |
 | `policy/policy.toml` | — | Canonical | Consumed by v1 and by Rust, unchanged |
 
 The decision recorded here: **port the v2 design, not the v1 code.** v1 has
@@ -27,9 +27,10 @@ Not a big bang. Order is by *risk* — the riskiest, least reversible part
 (the transactional engine) is built and proven first, against fakes, before a
 single Win32 call is written.
 
-v1 stays runnable and shippable until phase R5 completes. The C++ tree stays
-in the repository, built and tested in CI, until the Rust tier that replaces
-it is green; then it is deleted in a single change per tier.
+v1 stays runnable and shippable until phase R5 completes. The C++ tree stayed
+in the repository, built and tested in CI, until the Rust tiers that replace
+it were green; it was then deleted in one change during R2 (git tag
+`cpp-reference` keeps it).
 
 ## Decisions
 
@@ -102,9 +103,9 @@ Pure Rust. **No Win32. No UI. No I/O.**
 >
 > **Still open:** the Linux CI job has not run yet (no Linux toolchain on the
 > development machine); `deny.toml` and the `cargo deny` job are not added
-> (`cargo-deny` is not installed locally); the C++ ↔ Rust journal
-> cross-decode was not run (the C++ tree is not built locally). The header
-> layout and offsets the C++ tests rely on are asserted instead.
+> (`cargo-deny` is not installed locally). The C++ ↔ Rust journal
+> cross-check was done in R2, before the C++ tree was removed: see
+> `crates/zerphyx-core/tests/cpp_journals.rs`.
 >
 > Deliberate differences from the C++ core, each covered by a test:
 >
@@ -140,22 +141,182 @@ A useful cross-check during this phase: a journal written by the C++ codec
 decodes identically in Rust, and vice versa.
 
 **Exit:** the Rust unit suite covers everything the C++ unit suite covers and
-is green on Windows and Linux. The C++ core is **not** removed yet: the C++
-platform adapters and crash harness link against it and remain the
-reference for R2. The whole C++ tree is removed at the end of R2.
+is green on Windows and Linux. The C++ core was **not** removed in R1: the
+C++ platform adapters and crash harness linked against it and stayed the
+reference for R2. The whole C++ tree was removed during R2 (see below).
 
 ---
 
-## Phase R2 — Journal + platform
+## Phase R2 — Journal + platform (in progress)
 
 Real disk, real Win32, built on the `windows` and `windows-service` crates.
+
+> **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
+> Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
+> `process_adapter.rs`, `service_adapter.rs`, `privilege_adapter.rs`,
+> `registry_adapter.rs`, `win32_util.rs` -- every adapter -- and
+> `policy_loader.rs`, plus the crash gate in `zerphyx-crashtest`. 91 tests
+> in the platform crate, all green locally with the hardening flags (177 in
+> the workspace with the gate), clippy clean: every C++ journal,
+> service and adapter test
+> (`test_adapters.cpp` in full), and an end-to-end tier where the core's
+> `Transaction` and `RecoveryManager` run on the real disk journal (a
+> session cut by a dead process is restored from disk alone and the next
+> start finds nothing to do). They change nothing on the machine: the
+> journal uses a temp directory, the power test re-applies the active
+> scheme, the timer tests release what they take, and priority tests act
+> on a child process they spawn and kill. Service tests are read-only
+> against `EventLog`, as in C++. Registry tests write only under a
+> per-test `HKCU\Software\ZerphyxTest\<pid>-<n>` key (the C++ suite shared
+> one key, which the parallel Rust runner would race on), deleted after.
+>
+> The mutating service tests sit behind `--features platform-tests` and
+> need an elevated shell: they create a throwaway demand-start service,
+> round-trip its start type, check that stopping a stopped service is a
+> no-op, and delete it. They compile and clippy-check, but **have not run
+> yet** (the development shell is not elevated); without elevation they
+> fail on their gate rather than pass vacuously. Stopping and starting a
+> real service process stays with the elevated crash tier on a VM.
+>
+> `policy_loader.rs` (`serde` + `toml`) is the one module of the crate
+> that needs no Win32, so it builds on every OS and the Linux job loads
+> the real `policy.toml` through it -- not yet verified, as the Linux
+> target is not installed on the development machine. Its tests load the
+> canonical file, check every field's type (`0xFFFFFFFF` arrives as
+> `u32::MAX`, the audit's 4 no-ops and 1 undocumented tweak survive), and
+> feed it to `PolicyEngine` and `SafetyValidator`: a full plan from the
+> real policy passes both and `can_produce` accepts every mutation in it.
+> Like v1 it fails closed; beyond v1 it also refuses unknown fields (a
+> typo such as `per_adaptor` would otherwise be ignored), a `value` that
+> does not match its `value_type` or does not fit a DWORD, `per_adapter`
+> disagreeing with the `{adapter_guid}` placeholder, an unknown hive, a
+> `|` in a key or value name, a malformed power GUID, a service listed as
+> both critical and tunable, and empty names.
+>
+> The service adapters use the `windows` crate's SCM bindings, not
+> `windows-service`: its `change_config` writes a whole configuration,
+> and the adapter must change the start type only (`SERVICE_NO_CHANGE`
+> elsewhere). `windows-service` remains the plan for the R3 dispatcher.
+>
+> Process identity is implemented in the adapter, with no core change:
+> the core still binds a bare PID, and `ProcessAdapter::capture` rewrites
+> the target to `"<pid>|<executable>|<creation FILETIME>"` before
+> `append_all` journals it. Apply, verify and revert open the process once,
+> check all three parts on that handle and act through it; a mismatch is
+> treated as "process gone" and nothing is touched.
+>
+> The crate is the only one that lifts `unsafe_code = "forbid"`; it copies
+> the workspace lint table (Cargo cannot override a single workspace lint)
+> and adds `clippy::undocumented_unsafe_blocks = "deny"` and
+> `unsafe_op_in_unsafe_fn = "deny"`. On non-Windows targets it compiles to
+> an empty crate, so the Linux job still runs `cargo test --workspace`.
+>
+> Deliberate differences from the C++ platform layer:
+>
+> - The timer adapter keeps the C++ choice of `timeBeginPeriod` /
+>   `timeEndPeriod` over the undocumented `NtSetTimerResolution` that an
+>   earlier draft of this plan named (see the module comment and `docs/POLICY_AUDIT.md`).
+> - Applying a timer period while one is already held releases the older
+>   request; C++ leaked it until the process exited.
+> - `PowerAdapter::active_scheme_guid` / `set_active_scheme` return the
+>   Win32 error text instead of an empty string / `false`.
+> - `resume` flushes the truncation before reporting success.
+> - Power API calls are serialized by a process-wide lock: concurrent
+>   first calls into powrprof intermittently fail with
+>   `RPC_S_INVALID_BINDING` (reproduced by the parallel test runner).
+> - The process adapter accepts an empty target (no game running) in
+>   `capture` and `revert`. The transaction passes it through capture
+>   before skipping it at apply, so the C++ adapter's "invalid PID" failure
+>   would have aborted every activation made with no game open; the
+>   in-memory fakes hid it.
+> - A bare PID is refused by `apply` and `revert`: without the identity a
+>   reused PID cannot be told apart, so the rollback is reported incomplete
+>   instead of touching an unknown process.
+> - Realtime is unreachable by name, by raw `after` value (C++ accepted any
+>   DWORD) and by a journal's `before`.
+> - The start-type adapter accepts only auto, demand and disabled (2, 3,
+>   4), for apply and for restore. C++ turned any value it could not read
+>   into `SERVICE_DISABLED`, so a malformed mutation disabled the service,
+>   and accepted boot/system start (driver-only) as well.
+> - A service stop or start that times out reports the state it was left
+>   in.
+> - Elevation is the core's `Privilege` port (`PrivilegeAdapter`) instead
+>   of a free function, and fails closed.
+> - The registry adapter reads and writes only `REG_DWORD` and `REG_SZ`.
+>   C++ captured `REG_EXPAND_SZ` as a plain string and restored it as
+>   `REG_SZ`, silently changing the value's type on rollback; any other
+>   type is now a capture failure, which aborts before anything is written.
+> - Registry targets are parsed strictly: exactly one `|`, no empty or
+>   doubled key segments, no NUL, and no unexpanded `{adapter_guid}`
+>   placeholder (C++ would have created that key literally).
+> - `REG_SZ` data is read up to its first NUL whether or not it is
+>   terminated on disk, a `REG_DWORD` of the wrong size is refused, and a
+>   value that changes size during the read is retried.
+>
+> Known limitation, kept from C++: reverting a value whose key `apply`
+> had to create deletes the value but leaves the now-empty key. A
+> `Mutation` records whether the *value* existed, not the key; fixing it
+> needs a journal format change and is deferred.
+>
+> **Crash gate (the exit criterion below) -- passing.** `zerphyx-crashtest`
+> ports `tests/crash/`: a harness binary that runs a real transaction
+> through `FileJournal` and the real adapters, ticking a counter before
+> and after every journal write and every apply/revert, and calls
+> `TerminateProcess` on itself at tick N; and a driver test that kills it
+> at every one of the 42 boundaries, runs recovery in a fresh process,
+> compares the live state (read with raw Win32, not through the adapters)
+> with the baseline -- or with the optimized state when the journal on
+> disk holds a `Committed` record -- and then checks that a second
+> recovery finds nothing to do and moves nothing. It needs no
+> administrator rights and runs in the Windows CI job (about 40 s).
+>
+> The plan covers registry (restore a DWORD, restore a string, delete a
+> value that did not exist), process priority on a separate long-lived
+> process, the power scheme (re-applying the active one: zero net change)
+> and the timer -- every adapter that can run unelevated; C++ covered
+> registry and priority. Recovery runs with a guard that permits exactly
+> the gate's targets, not a permit-all.
+>
+> The gate was checked against deliberate breakage, each reverted
+> afterwards: a registry adapter that skips deleting a value that did not
+> exist fails at boundary 14 (the adapter even logged success -- only the
+> independent probe saw the value still there), and optimistic recovery
+> (`is_applied` instead of `may_be_live`) fails at boundary 6, the window
+> where the C++ gate first found that defect.
+>
+> **C++ tree removed.** Before deleting it, the C++ tree was built one last
+> time with MSVC and its whole suite passed (98/98: 61 unit, 36 platform,
+> the crash gate). Then the R1 journal cross-check was done: the C++ codec
+> wrote five journals (committed, crashed, recovered, torn, empty --
+> every mutation kind, every value tag, absent vs empty, non-ASCII text, a
+> negative timestamp, `u32::MAX`, a sequence continued after resume).
+> Rust decodes each exactly as the C++ decoder rendered it, Rust re-encodes
+> each byte for byte, and the C++ decoder read the Rust-written files
+> identically. The files and the C++ renderings are kept as golden
+> fixtures (`crates/zerphyx-core/tests/cpp_journals.rs`), so the format
+> stays pinned without the C++ code. `src/`, `tests/*.cpp`, the CMake
+> files and the two C++ CI jobs (plus the two C++ architecture steps)
+> were then removed; the last commit containing them is tagged
+> `cpp-reference`. Comments in the Rust tests that say "port of
+> `tests/...cpp`" refer to that tag.
+>
+> **What keeps R2 open:**
+>
+> - **Services are not in the gate.** Stopping, starting and reconfiguring
+>   a service need elevation and belong on a VM snapshot; the exit
+>   criterion says "every adapter". A `platform-tests` variant of the
+>   gate with a throwaway service is the remaining piece.
+> - The elevated `platform-tests` run of the service adapter tests has
+>   not happened yet.
+> - The ETW watcher and the `%ProgramData%` ACL.
+> - The Linux CI job has not run since the crate became partly portable.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
   on `resume`
 - Adapters in order of blast radius, safest first:
   1. `power_adapter` — `PowerGetActiveScheme` / `PowerSetActiveScheme`
-  2. `timer_adapter` — `NtSetTimerResolution`
+  2. `timer_adapter` — `timeBeginPeriod` / `timeEndPeriod` (documented; not `NtSetTimerResolution`)
   3. `process_adapter` — `SetPriorityClass`, process identity check on revert
   4. `service_adapter` — SCM, no `sc.exe`
   5. `registry_adapter` — last; the only one that writes HKLM
@@ -170,7 +331,8 @@ a VM snapshot (port of `tests/platform/*.cpp`).
 **Exit criterion — this is the gate for the whole rewrite:**
 terminate the harness at every mutation boundary; on restart, recovery
 restores state bit-identical to pre-transaction. Automated, every boundary,
-every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely.
+every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
+(done: tag `cpp-reference`).
 
 ---
 
@@ -238,7 +400,7 @@ not reversible and is not a `Mutation`.
 | **Slint licensing.** The royalty-free desktop license requires visible attribution; the alternatives are GPLv3 or a paid license. | Legal blocker on a commercial release if missed | Attribution in the About view from the first UI commit. Re-check the license terms before R5. |
 | **Code-signing certificate.** Client verification depends on it. EV cert ≈ $300–600/yr with identity validation that can take weeks. | Blocks R3 testing and R5 entirely | Start acquisition during R1. |
 | **ETW provider contention.** Another consumer can hold the kernel process provider. | Game detection silently stops | Keep a polling fallback behind the same trait. |
-| **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, cross-decoding journals between C++ and Rust while both exist. |
+| **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, C++-written journals kept as golden files the Rust codec must decode and reproduce byte for byte. |
 | **Porting C++ "by feel".** Lessons encoded in C++ comments and tests get lost. | Reintroduced defects (endless recovery replay, optimistic recovery) | Each C++ test is ported before its code is deleted; deletions happen per tier, only after the Rust tier is green. |
 | **`unsafe` creep.** Win32 calls spread outside the platform crate. | Memory-safety guarantees lost where they matter most | `unsafe_code = "forbid"` in every other crate; every `unsafe` block carries a `// SAFETY:` comment, enforced by clippy. |
 | **Scope creep in R4.** "While we're rewriting the UI, let's redesign it." | Weeks lost, parity never reached | R4 is a **1:1 port**. Redesign is a separate milestone after cutover. |
