@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/zerphyx-core",
     "crates/zerphyx-crashtest",
+    "crates/zerphyx-ipc",
     "crates/zerphyx-platform",
     "crates/zerphyx-testkit",
 ]
@@ -38,10 +39,12 @@ print_stderr = "deny"
 
 [workspace.dependencies]
 zerphyx-core = { path = "crates/zerphyx-core" }
+zerphyx-ipc = { path = "crates/zerphyx-ipc" }
 zerphyx-platform = { path = "crates/zerphyx-platform" }
 zerphyx-testkit = { path = "crates/zerphyx-testkit" }
 proptest = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1"
 windows = "0.62"
 

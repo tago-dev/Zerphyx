@@ -580,6 +580,10 @@ Requests, responses and events are Rust enums in `zerphyx-ipc::protocol`,
 serialized with `serde`. Unknown variants and fields are rejected, not
 ignored.
 
+`RunCleanup` / `CleanupReport` are not in protocol version 1: cleanup is
+not a `Mutation`, and whether it survives is decided in R4. Adding them
+bumps the version.
+
 ## Encoding
 
 Binary envelope (`u32 length | u16 type | u16 flags | u32 correlation_id`)

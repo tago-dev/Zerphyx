@@ -88,7 +88,7 @@ architecture:
 
 ---
 
-## Phase R1 — Workspace + core + testkit (in progress)
+## Phase R1 — Workspace + core + testkit (done)
 
 Pure Rust. **No Win32. No UI. No I/O.**
 
@@ -408,13 +408,31 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 
 ---
 
-## Phase R3 — Service + IPC + CLI
+## Phase R3 — Service + IPC + CLI (in progress)
 
 - `zerphyx-ipc`: envelope, message enums, `pipe_server` / `pipe_client`
 - `pipe_security.rs`: explicit DACL, `GetNamedPipeClientProcessId`,
   `WinVerifyTrust` chain verification
 - `zerphyxd`: `windows-service` dispatcher, session host, recovery on start
 - `zerphyx-cli`: exercises the full command set with no UI
+
+> **Status.** Protocol done (`crates/zerphyx-ipc`, no Win32, tested on
+> Linux too): the 12-byte envelope and the message set from
+> ARCHITECTURE.md as `serde` enums. Decoding is strict -- unknown
+> variants, unknown or missing fields, trailing data, reserved flag bits
+> and a length above `MAX_PAYLOAD` (256 KiB, checked from the header
+> before the payload is read) are all errors; requests and responses must
+> carry a non-zero correlation id and events zero. The crate does not
+> depend on `zerphyx-core`: the wire types are its own, so a domain
+> refactor cannot change the protocol by accident. One wire sample is
+> pinned byte for byte, and proptest feeds random bytes and payloads to
+> the decoder. `Request::is_mutating` is the closed list the service will
+> use for the interactive-session check. `RunCleanup` / `CleanupReport`
+> are left out of version 1 until the cleanup decision (R4) is made;
+> adding them is a protocol version bump.
+>
+> Next: the pipe (server, client, `pipe_security` DACL), then `zerphyxd`
+> and `zerphyx-cli`.
 
 By the end of this phase the product is functionally complete and testable
 headless. Everything after is presentation.

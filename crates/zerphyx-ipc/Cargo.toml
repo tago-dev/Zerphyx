@@ -1,0 +1,22 @@
+[package]
+name = "zerphyx-ipc"
+description = "The wire protocol between zerphyxd and its clients: versioned envelope and typed message set."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Deliberately no zerphyx-core: the wire types are their own, so a refactor
+# of the domain cannot silently change what goes over the pipe. The service
+# maps domain values onto these at its edge.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
