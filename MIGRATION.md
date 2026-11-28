@@ -410,9 +410,10 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 
 ## Phase R3 — Service + IPC + CLI (in progress)
 
-- `zerphyx-ipc`: envelope, message enums, `pipe_server` / `pipe_client`
-- `pipe_security.rs`: explicit DACL, `GetNamedPipeClientProcessId`,
-  `WinVerifyTrust` chain verification
+- `zerphyx-ipc`: envelope, message enums, frame I/O, client (done)
+- `zerphyx_platform::pipe_server`: explicit DACL, first instance,
+  `GetNamedPipeClientProcessId` (done); `WinVerifyTrust` chain
+  verification and the client's check of the server (open)
 - `zerphyxd`: `windows-service` dispatcher, session host, recovery on start
 - `zerphyx-cli`: exercises the full command set with no UI
 
@@ -431,8 +432,39 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 > are left out of version 1 until the cleanup decision (R4) is made;
 > adding them is a protocol version bump.
 >
-> Next: the pipe (server, client, `pipe_security` DACL), then `zerphyxd`
-> and `zerphyx-cli`.
+> **Pipe done.** The server end is `zerphyx_platform::pipe_server`, not
+> `zerphyx-ipc`: it needs Win32 and `unsafe`, and the UI and CLI must not
+> depend on anything that can touch the machine. The client
+> (`zerphyx_ipc::client`) is plain `std` -- it opens the pipe as a file --
+> and stays `unsafe`-free and portable; frame I/O over any `Read` /
+> `Write` is `zerphyx_ipc::stream`.
+>
+> - DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;IU)`, read back from
+>   the kernel in a test. The interactive-user mask deliberately leaves out
+>   `FILE_CREATE_PIPE_INSTANCE`, which the `GENERIC_WRITE` first planned in
+>   ARCHITECTURE.md would have granted: any user could have added its own
+>   server instance. A test shows a standard user is refused that, and
+>   refused a `GENERIC_WRITE` open. Clients ask for exactly the mask, with
+>   identification-level impersonation only.
+> - `FILE_FLAG_FIRST_PIPE_INSTANCE` (binding a held name fails with
+>   `AddrInUse`), `PIPE_REJECT_REMOTE_CLIENTS`, at most 16 instances, and
+>   a waiting instance always holds the name while the listener lives.
+> - Overlapped I/O under a blocking API, so the service can write an
+>   event while a read waits for the next request (tested: on a
+>   synchronous handle that write would block). A pending accept or read
+>   can be stopped from another thread.
+> - The client sets events aside while waiting for its response, and
+>   treats a response to another request, or a request from the service,
+>   as a protocol violation. Its tests run against a scripted stream, on
+>   Linux too.
+>
+> Still open on the pipe: the client does not check that the server is
+> the service, so a process that takes the name while the service is
+> stopped would answer clients (needs Win32, so outside `zerphyx-ipc`);
+> and `WinVerifyTrust` on the client, which needs the certificate.
+>
+> Next: `zerphyxd` (dispatcher, session host, recovery on start, the
+> Hello and authorization checks), then `zerphyx-cli`.
 
 By the end of this phase the product is functionally complete and testable
 headless. Everything after is presentation.

@@ -23,6 +23,8 @@ pub mod data_directory;
 #[cfg(windows)]
 pub mod file_journal;
 #[cfg(windows)]
+pub mod pipe_server;
+#[cfg(windows)]
 pub mod power_adapter;
 #[cfg(windows)]
 pub mod privilege_adapter;
@@ -43,6 +45,8 @@ pub mod win32_util;
 pub use data_directory::{Owner, prepare_data_directory, secure_directory};
 #[cfg(windows)]
 pub use file_journal::{FileJournal, default_journal_directory};
+#[cfg(windows)]
+pub use pipe_server::{CLIENT_ACCESS, ListenerStop, PipeConnection, PipeListener, PipeSecurity};
 #[cfg(windows)]
 pub use power_adapter::PowerAdapter;
 #[cfg(windows)]

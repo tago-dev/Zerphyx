@@ -633,6 +633,7 @@ dependencies = [
  "toml",
  "windows",
  "zerphyx-core",
+ "zerphyx-ipc",
  "zerphyx-testkit",
 ]
 
