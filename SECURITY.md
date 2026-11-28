@@ -59,9 +59,9 @@ Consequences, and they are deliberate:
 
 - Administrator rights are required **once, at install time.** The UI is
   launched unelevated thereafter and never triggers UAC.
-- The UI cannot link the platform layer. It has no code path to the
-  registry, the SCM, or power configuration --- this is enforced by the
-  build graph, not by policy.
+- The UI crate does not depend on the platform crate. It has no code path
+  to the registry, the SCM, or power configuration --- this is enforced by
+  the Cargo crate graph, not by policy.
 - A compromise of the UI process does not yield privileged system access.
   It yields the ability to send messages to a pipe that authenticates and
   authorizes its callers.
@@ -120,9 +120,26 @@ If an operation fails:
 - Logs and journal are preserved for inspection
 
 If the process is killed mid-transaction, recovery runs at next service
-start and reverts every applied mutation in reverse order. This is
-verified in CI by terminating the service at every mutation boundary and
+start and reverts every mutation that may have landed, in reverse order.
+This is verified by terminating the service at every mutation boundary and
 asserting bit-identical restoration.
+
+Recovery runs as LocalSystem and writes `HKLM`, so it never trusts a
+journal blindly:
+
+- Journals live in `%ProgramData%\Zerphyx\journal\` with an explicit ACL
+  (`SYSTEM` and `Administrators` full control, `Users` read). A user process
+  cannot create or alter one.
+- Every journal target is validated against the policy table before it is
+  reverted. A target the policy cannot produce is refused and logged, not
+  reverted. Recovery is never a primitive that writes whatever a file says.
+- A process-priority target is matched by PID, executable name and creation
+  time, so a reused PID is never touched.
+
+> v1 did not have these protections: it restored registry values and service
+> start types, as administrator, from JSON files in `%APPDATA%`, which any
+> process of the user can write. This is fixed by design in v2 and recorded
+> in `docs/ESTUDO_MIGRACAO_RUST.md`.
 
 System state is never intentionally left inconsistent.
 
@@ -156,14 +173,26 @@ Authenticode signing is **mandatory**, not aspirational. It is load-bearing:
 the service's client-verification check depends on it, so an unsigned build
 cannot authorize a UI client.
 
+Zerphyx is written in Rust. Memory safety is a security property here, not
+a style choice: the service runs as LocalSystem and parses input from a
+pipe that unprivileged processes can reach.
+
+- `unsafe` code is confined to `zerphyx-platform`; every other crate is
+  built with `#![forbid(unsafe_code)]`. Each `unsafe` block documents the
+  invariant it relies on.
+- All input crossing the pipe is size-checked before allocation and
+  deserialized into typed messages; unknown variants and fields are rejected.
+
 All release binaries are built with:
 
-- `/guard:cf` (Control Flow Guard)
-- `/CETCOMPAT` (shadow stack)
-- `/DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT` (ASLR, DEP)
-- `/Qspectre /sdl`
+- `-C control-flow-guard` (Control Flow Guard)
+- `/CETCOMPAT` linker flag (shadow stack)
+- ASLR, high-entropy VA and DEP (on by default for the MSVC target)
+- Static CRT, so no system-wide runtime is installed or depended on
 
-Static analysis runs in CI. Reproducible builds remain a goal.
+`cargo clippy -D warnings` and `cargo deny` (licenses and security
+advisories for every dependency) run in CI. Reproducible builds remain a
+goal.
 
 ---
 
@@ -185,7 +214,9 @@ All contributors must:
 
 - Respect architectural boundaries
 - Never call a Win32 API outside `zerphyx-platform`
+- Never write `unsafe` code outside `zerphyx-platform`
 - Never mutate the system outside a `Mutation`
+- Never add a dependency to the service without a `cargo deny` pass
 - Avoid undocumented tweaks
 - Log all system-level operations
 - Write deterministic execution flows

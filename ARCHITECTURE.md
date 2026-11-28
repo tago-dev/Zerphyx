@@ -1,7 +1,8 @@
-# Zerphyx Architecture (v2 — C++20)
+# Zerphyx Architecture (v2 — Rust)
 
 > Target architecture for the native rewrite.
-> For the phased path from the current Python/PyQt6 codebase, see `MIGRATION.md`.
+> For the phased path from the current codebase, see `MIGRATION.md`.
+> For the study that led to Rust, see `docs/ESTUDO_MIGRACAO_RUST.md`.
 
 ## Philosophy
 
@@ -28,31 +29,57 @@ decision below.
 
 | # | Defect in v1 | Fix in v2 |
 |---|---|---|
-| 1 | Domain imported Infrastructure (`domain/ports/power_port.py` → `infrastructure...settings`), inverting the dependency rule | `zerphyx-core` is a library with **no Win32, no Qt, no I/O**. It cannot compile against platform code. |
+| 1 | Domain imported Infrastructure (`domain/ports/power_port.py` → `infrastructure...settings`), inverting the dependency rule | `zerphyx-core` is a crate with **no dependencies at all** — no Win32, no UI, no I/O. It cannot call platform code because it does not declare it in `Cargo.toml`. |
 | 2 | Rollback state lived in adapter instance fields (`RegistryAdapter._original_values`). A crash left the session file on disk but the recovery path empty. | **Write-ahead journal.** Pre-state is fsync'd to disk *before* the first mutation. |
 | 3 | The entire app — including the Qt UI — ran elevated. UAC on every launch, large privileged attack surface, watcher died with the window. | **Privilege split.** A LocalSystem service owns all mutation; the UI runs at medium integrity with no UAC. |
+
+## Why Rust
+
+The v2 design was first implemented in C++20 (phases 0–2 of the original
+plan). It is being ported to Rust for reasons that are specific to this
+product, not general language preference:
+
+- **The service is the attack surface.** `zerphyxd` runs as LocalSystem and
+  parses input arriving from a named pipe. In C++ a memory-safety bug on that
+  path is a local privilege escalation. In safe Rust it is not. `unsafe` is
+  confined to `zerphyx-platform`, where every block documents its invariant.
+- **Layering enforced by the package manager.** A crate can only use what its
+  `Cargo.toml` declares. `zerphyx-core` declares nothing, so a Win32 call in
+  the core is a compile error, not a review finding.
+- **Errors that cannot be dropped.** The C++ port found a silently discarded
+  `mark(Verified)` result in `Transaction`. In Rust an unused `Result` is a
+  warning by default and an error under `#![deny(unused_must_use)]`, which
+  every crate in this workspace sets.
+- **Portability proof for free.** The core is built and tested on Linux in CI
+  with the same toolchain and no extra build system.
+- **Footprint.** No interpreter, no Qt runtime. The service and CLI are
+  single static executables; the UI ships no framework DLLs.
+
+The C++ code is the reference for design and tests during the port and is
+removed once the Rust implementation reaches parity. See `MIGRATION.md`.
 
 ---
 
 # Component Model
 
-Six build targets:
+One Cargo workspace, seven crates:
 
-| Target | Kind | Privilege | Depends on |
+| Crate | Kind | Privilege | Depends on |
 |---|---|---|---|
-| `zerphyx-core` | static lib | — | nothing (freestanding C++20) |
-| `zerphyx-platform` | static lib | — | `core` (implements its ports), Win32 |
-| `zerphyx-ipc` | static lib | — | nothing |
-| `zerphyxd.exe` | Windows Service | LocalSystem | `core`, `platform`, `ipc` |
-| `Zerphyx.exe` | Qt 6 client | Medium IL, **no UAC** | `ipc`, Qt6 |
-| `zerphyx-cli.exe` | console client | Medium IL | `ipc` |
+| `zerphyx-core` | library | — | nothing (`#![forbid(unsafe_code)]`) |
+| `zerphyx-platform` | library | — | `core` (implements its ports), `windows`, `windows-service` |
+| `zerphyx-ipc` | library | — | `serde`, `serde_json` |
+| `zerphyx-testkit` | library (dev-only) | — | `core` — in-memory fakes of every port |
+| `zerphyxd` | binary — Windows Service | LocalSystem | `core`, `platform`, `ipc` |
+| `zerphyx-ui` | binary — `Zerphyx.exe` (Slint) | Medium IL, **no UAC** | `ipc`, `slint`, `tray-icon` |
+| `zerphyx-cli` | binary — console client | Medium IL | `ipc`, `clap` |
 
 ## Dependency direction
 
 ```
                     ┌──────────────┐
-   Zerphyx.exe ────►│              │
-   (Qt 6, med IL)   │  zerphyx-ipc │◄──── zerphyxd.exe
+   zerphyx-ui ─────►│              │
+   (Slint, med IL)  │  zerphyx-ipc │◄──── zerphyxd
    zerphyx-cli ────►│  (protocol)  │      (LocalSystem)
                     └──────────────┘             │
                                                  ▼
@@ -68,14 +95,17 @@ Six build targets:
                                      └───────────────────────┘
 ```
 
-Rules, enforced by the build graph — not by convention:
+Rules, enforced by the crate graph — not by convention:
 
-- `zerphyx-core` links against **no** platform library. A `#include <windows.h>`
-  in core is a compile error by construction (it is built with
-  `WIN32_LEAN_AND_MEAN` absent and no Win32 SDK in its include path).
-- The UI and the service share **only** `zerphyx-ipc`. The UI cannot link
-  `zerphyx-platform`, so it physically cannot touch the registry.
-- `zerphyx-platform` depends on `core` to implement its ports. Never the reverse.
+- `zerphyx-core` has an empty `[dependencies]` table and `#![forbid(unsafe_code)]`.
+  It cannot reach Win32, the file system or the clock. CI checks the table
+  stays empty, and builds and tests the crate on Linux.
+- `zerphyx-ui` and `zerphyx-cli` depend **only** on `zerphyx-ipc` for anything
+  touching the service. Neither declares `zerphyx-platform`, so they
+  physically cannot touch the registry.
+- `zerphyx-platform` depends on `core` to implement its traits. Never the reverse.
+- `unsafe` is allowed only in `zerphyx-platform` (and the FFI edges of
+  `zerphyxd`). Every other crate sets `#![forbid(unsafe_code)]`.
 
 ---
 
@@ -83,85 +113,83 @@ Rules, enforced by the build graph — not by convention:
 
 ```
 zerphyx/
-├── CMakeLists.txt
-├── CMakePresets.json
-├── vcpkg.json
-├── cmake/
-│   ├── ZerphyxWarnings.cmake        # /W4 /WX /permissive-
-│   ├── ZerphyxHardening.cmake       # /guard:cf /CETCOMPAT /Qspectre /sdl
-│   └── CodeSign.cmake               # Authenticode post-build
+├── Cargo.toml                       # [workspace], shared lints and profiles
+├── rust-toolchain.toml              # pinned stable toolchain
+├── .cargo/config.toml               # hardening flags (see Build & Toolchain)
+├── deny.toml                        # cargo-deny: licenses, advisories, bans
+├── policy/
+│   └── policy.toml                  # canonical policy table
 │
-├── src/
-│   ├── core/                        # zerphyx-core — no Win32, no Qt
-│   │   ├── include/zerphyx/core/
-│   │   │   ├── domain/
-│   │   │   │   ├── action_result.hpp
-│   │   │   │   ├── mutation.hpp             # the transactional unit
-│   │   │   │   ├── optimization_session.hpp
-│   │   │   │   ├── game_profile.hpp
-│   │   │   │   └── safety_rules.hpp
-│   │   │   ├── ports/
-│   │   │   │   ├── i_power.hpp
-│   │   │   │   ├── i_process.hpp
-│   │   │   │   ├── i_registry.hpp
-│   │   │   │   ├── i_service_control.hpp
-│   │   │   │   ├── i_timer.hpp
-│   │   │   │   ├── i_privilege.hpp
-│   │   │   │   ├── i_journal.hpp             # was: SessionStore
-│   │   │   │   ├── i_log_sink.hpp            # was: get_logger()
-│   │   │   │   └── i_clock.hpp               # testable time
-│   │   │   ├── services/
-│   │   │   │   ├── policy_engine.hpp
-│   │   │   │   ├── safety_validator.hpp
-│   │   │   │   └── transaction.hpp           # the core of v2
-│   │   │   └── app/
-│   │   │       ├── activate_competitive_mode.hpp
-│   │   │       ├── restore_system.hpp
-│   │   │       ├── analyze_environment.hpp
-│   │   │       └── recovery_manager.hpp
+├── crates/
+│   ├── zerphyx-core/                # no dependencies, no unsafe
 │   │   └── src/
+│   │       ├── domain/
+│   │       │   ├── action_result.rs
+│   │       │   ├── mutation.rs              # the transactional unit
+│   │       │   ├── optimization_session.rs
+│   │       │   ├── game_profile.rs
+│   │       │   └── policy_table.rs
+│   │       ├── ports/
+│   │       │   ├── mutation_adapter.rs      # one trait for every mutation kind
+│   │       │   ├── journal.rs               # was: SessionStore
+│   │       │   ├── log_sink.rs              # was: get_logger()
+│   │       │   └── system_query.rs          # ProcessQuery, Privilege, Clock
+│   │       ├── services/
+│   │       │   ├── policy_engine.rs
+│   │       │   ├── safety_validator.rs
+│   │       │   ├── journal_codec.rs         # .zjl format, CRC32C — pure
+│   │       │   └── transaction.rs           # the core of v2
+│   │       └── app/
+│   │           ├── use_cases.rs             # Activate, Restore, Analyze
+│   │           └── recovery_manager.rs
 │   │
-│   ├── platform/win32/              # zerphyx-platform
-│   │   ├── power_adapter.cpp         # PowerSetActiveScheme (no subprocess)
-│   │   ├── process_adapter.cpp       # SetPriorityClass, SetProcessInformation
-│   │   ├── registry_adapter.cpp      # RegSetValueExW + backup capture
-│   │   ├── service_adapter.cpp       # OpenSCManagerW / ChangeServiceConfigW
-│   │   ├── timer_adapter.cpp         # NtSetTimerResolution
-│   │   ├── privilege_adapter.cpp     # token inspection, SeDebugPrivilege
-│   │   ├── etw_process_watcher.cpp   # replaces the WMI polling watcher
-│   │   ├── file_journal.cpp          # write-ahead log
-│   │   ├── cleanup_adapter.cpp
-│   │   └── event_log_sink.cpp        # Windows Event Log + rotating file
+│   ├── zerphyx-platform/            # the only crate that calls Win32
+│   │   └── src/
+│   │       ├── power_adapter.rs      # PowerGetActiveScheme / PowerSetActiveScheme
+│   │       ├── process_adapter.rs    # SetPriorityClass, Toolhelp enumeration
+│   │       ├── registry_adapter.rs   # RegSetValueExW + capture
+│   │       ├── service_adapter.rs    # SCM via windows-service
+│   │       ├── timer_adapter.rs      # NtSetTimerResolution
+│   │       ├── privilege_adapter.rs  # token inspection
+│   │       ├── etw_process_watcher.rs# replaces the WMI watcher
+│   │       ├── file_journal.rs       # write-ahead log on disk
+│   │       ├── policy_loader.rs      # policy.toml → PolicyTable
+│   │       ├── cleanup_adapter.rs
+│   │       └── event_log_sink.rs     # Windows Event Log + rotating file
 │   │
-│   ├── ipc/                         # zerphyx-ipc
-│   │   ├── protocol.hpp              # versioned envelope + message set
-│   │   ├── pipe_server.cpp
-│   │   ├── pipe_client.cpp
-│   │   └── pipe_security.cpp         # DACL construction, client verification
+│   ├── zerphyx-ipc/
+│   │   └── src/
+│   │       ├── protocol.rs           # versioned envelope + message set
+│   │       ├── pipe_server.rs
+│   │       ├── pipe_client.rs
+│   │       └── pipe_security.rs      # DACL construction, client verification
 │   │
-│   ├── svc/                         # zerphyxd.exe
-│   │   ├── service_main.cpp          # StartServiceCtrlDispatcherW
-│   │   ├── dispatcher.cpp            # command → use case
-│   │   └── session_host.cpp          # owns the live OptimizationSession
+│   ├── zerphyx-testkit/              # fakes of every port, failure injection
 │   │
-│   ├── ui/                          # Zerphyx.exe
-│   │   ├── main.cpp
-│   │   ├── theme/
-│   │   │   ├── tokens.hpp             # constexpr port of ui/themes/tokens.py
-│   │   │   └── stylesheet.cpp         # QSS generator
-│   │   ├── components/                # buttons, cards, toggle, log viewer
-│   │   ├── views/                     # dashboard, cleanup, settings
-│   │   └── client/service_client.cpp  # async Qt wrapper over zerphyx-ipc
+│   ├── zerphyxd/                     # zerphyxd.exe
+│   │   └── src/
+│   │       ├── main.rs               # define_windows_service!, dispatcher entry
+│   │       ├── dispatcher.rs         # command → use case
+│   │       └── session_host.rs       # owns the live OptimizationSession
 │   │
-│   └── cli/                         # zerphyx-cli.exe
+│   ├── zerphyx-ui/                   # Zerphyx.exe
+│   │   ├── ui/
+│   │   │   ├── theme.slint           # design tokens (port of ui/themes/tokens.py)
+│   │   │   ├── components/           # buttons, cards, toggle, status, log viewer
+│   │   │   └── views/                # home, dashboard, cleanup, settings
+│   │   └── src/
+│   │       ├── main.rs
+│   │       ├── tray.rs
+│   │       └── service_client.rs     # async wrapper over zerphyx-ipc
+│   │
+│   └── zerphyx-cli/                  # zerphyx-cli.exe
 │
-├── tests/
-│   ├── fakes/                       # in-memory implementations of every port
-│   ├── unit/                        # Catch2 — runs on any OS, no admin
-│   └── platform/                    # requires Windows + admin, VM-gated
+├── tests/                            # workspace-level integration tests
+│   ├── platform/                     # requires Windows + admin, VM-gated
+│   └── crash/                        # kill at every mutation boundary
 │
 ├── installer/
-│   └── zerphyx.wxs                  # WiX: registers the service, sets ACLs
+│   └── zerphyx.wxs                   # WiX: registers the service, sets ACLs
 │
 └── docs/
 ```
@@ -170,10 +198,10 @@ zerphyx/
 
 # Layer Responsibilities
 
-## 1. Domain (`zerphyx-core/domain`)
+## 1. Domain (`zerphyx-core::domain`)
 
-The heart of the system. Pure C++20. No allocation of OS handles, no I/O,
-no clock, no randomness — all of it arrives through ports.
+The heart of the system. Pure Rust. No OS handles, no I/O, no clock, no
+randomness — all of it arrives through traits.
 
 ### Entities
 
@@ -181,26 +209,25 @@ no clock, no randomness — all of it arrives through ports.
 - `Mutation` — see below
 - `GameProfile`
 - `ActionResult`
+- `PolicyTable`
 
 ### Services
 
-- `PolicyEngine` — turns a `GameProfile` into an ordered `std::vector<Mutation>`
-- `SafetyValidator` — hardcoded protection rules
+- `PolicyEngine` — turns a `GameProfile` into an ordered `Vec<Mutation>`
+- `SafetyValidator` — compiled-in protection rules
+- `JournalCodec` — the `.zjl` wire format, pure
 - `Transaction` — the execution engine
 
 ### Ports
 
-`IPower`, `IProcess`, `IRegistry`, `IServiceControl`, `ITimer`,
-`IPrivilege`, `IJournal`, `ILogSink`, `IClock`.
+`MutationAdapter`, `Journal`, `LogSink`, `ProcessQuery`, `Privilege`, `Clock`.
 
-Every port is an abstract class with a virtual destructor and no Win32
-types in its signature. Registry values cross the boundary as a
-`RegistryValue` variant (`uint32_t | std::wstring | std::vector<std::wstring>`),
-never as `HKEY` or `DWORD`.
+Every port is a trait with no Win32 types in its signature. Values cross the
+boundary as `MutationValue`, never as `HKEY` or `DWORD`.
 
 The Domain defines *what* must happen — never *how*.
 
-## 2. Application (`zerphyx-core/app`)
+## 2. Application (`zerphyx-core::app`)
 
 Orchestrates use cases and owns transaction boundaries:
 
@@ -209,43 +236,55 @@ Orchestrates use cases and owns transaction boundaries:
 - `AnalyzeEnvironment`
 - `RecoveryManager`
 
-No Win32 calls. Constructed with port references, so every use case is
-unit-testable against fakes with zero mocking framework.
+No Win32 calls. Constructed with trait objects (`&mut dyn Journal`, …), so
+every use case is unit-testable against `zerphyx-testkit` fakes with no
+mocking framework.
 
 ## 3. Platform (`zerphyx-platform`)
 
-Concrete Win32 implementations of the ports. The only layer that includes
-`<windows.h>`.
+Concrete Win32 implementations of the ports, built on Microsoft's `windows`
+crate and `windows-service`. The only crate that contains `unsafe`.
 
 Notable upgrades over v1:
 
 | v1 | v2 |
 |---|---|
 | `subprocess.run(["powercfg", "/getactivescheme"])` + regex on stdout | `PowerGetActiveScheme` / `PowerSetActiveScheme` |
+| `subprocess.run(["sc", ...])` + matching English text in localized output | Service Control Manager API — locale-independent |
 | WMI `__InstanceOperationEvent WITHIN 1` (≤1s latency, WMI provider CPU cost) | ETW `Microsoft-Windows-Kernel-Process`, events 1/2 (sub-ms, near-zero cost) |
 | `winreg` with in-memory backup dict | `RegSetValueExW` with pre-state written to the journal first |
 | `timeBeginPeriod` | `NtSetTimerResolution` with the actual achieved resolution reported back |
 
-If Zerphyx is ever ported to another OS, **only this layer changes.**
+Every Win32 handle is wrapped in a type that implements `Drop`; no raw
+`HANDLE` or `HKEY` leaves this crate.
 
-## 4. UI (`Zerphyx.exe`)
+If Zerphyx is ever ported to another OS, **only this crate changes.**
 
-Qt 6.7+ **Widgets** (not QML).
+## 4. UI (`zerphyx-ui` → `Zerphyx.exe`)
 
-Rationale: v1's UI is already Widgets + a QSS string generated from design
-tokens (`assets/styles.qss` is empty — `ui/themes/styles.py` builds it at
-runtime). Porting `tokens.py` to a `constexpr` header and `styles.py` to a
-QSS generator is close to mechanical. QML would mandate a full visual
-rewrite and adds the QML runtime to the distribution for no gain the
-current design uses.
+**Slint**, with the system tray provided by `tray-icon`.
+
+Rationale: v1's look is defined entirely by design tokens
+(`ui/themes/tokens.py`) fed into a generated QSS string. Those tokens port
+almost mechanically to a Slint `global Theme { ... }`, and Slint's custom
+components can reproduce the v1 widgets (neon CTA, toggle switch, cards,
+status badge, mono log viewer) without a heavyweight runtime. A web-view UI
+would make the CSS port trivial but contradicts the footprint goal; an
+immediate-mode UI gives less control over the established visual identity.
+
+Licensing: Slint is used under its royalty-free license for desktop
+applications, which requires visible attribution ("Made with Slint", e.g.
+in the About view). See `MIGRATION.md` → Risks.
 
 Rules:
 
-- No Win32 calls, no registry, no service control
-- Cannot link `zerphyx-platform` — enforced by CMake
-- Talks only to `zerphyx-ipc`
+- No Win32 mutation calls, no registry, no service control
+- Cannot depend on `zerphyx-platform` — enforced by the crate graph
+- Talks to the service only through `zerphyx-ipc`
 - Runs at medium integrity; **no UAC prompt on launch**
 - All service calls are async; the UI thread never blocks on the pipe
+- Read-only system metrics for the dashboard (CPU, RAM) are read locally
+  with `sysinfo`; they need no privilege and change nothing
 
 ---
 
@@ -255,49 +294,63 @@ Rules:
 
 Every system change in Zerphyx, without exception, is a `Mutation`:
 
-```cpp
-enum class MutationKind : uint16_t {
+```rust
+#[repr(u16)]
+pub enum MutationKind {
     PowerPlan = 1,
     RegistryValue = 2,
     ServiceStartType = 3,
     ProcessPriority = 4,
     TimerResolution = 5,
     ServiceRunState = 6,
-};
+}
 
-struct Mutation {
-    MutationKind          kind;
-    std::string           target;          // UTF-8: GUID | "HKLM\\...\\ValueName" | svc | pid
-    MutationValue         before;          // captured pre-state
-    MutationValue         after;           // intended post-state
-    bool                  existed_before;  // distinguishes "restore" from "delete"
-    MutationStatus        status;          // Planned|Captured|Applied|Verified|Reverted|Failed
-};
+pub enum MutationValue {
+    Absent,                 // did not exist before — distinct from ""
+    Dword(u32),
+    Str(String),
+    MultiStr(Vec<String>),
+}
+
+pub struct Mutation {
+    pub kind: MutationKind,
+    pub target: String,          // UTF-8: GUID | "HKLM\\...\\ValueName" | svc | process identity
+    pub before: MutationValue,   // captured pre-state
+    pub after: MutationValue,    // intended post-state
+    pub existed_before: bool,    // distinguishes "restore" from "delete"
+    pub status: MutationStatus,  // Planned|Captured|Applied|Verified|Reverted|Failed
+}
 ```
 
 There is no other way to change the system. A code path that mutates
 without producing a `Mutation` cannot be journaled, cannot be rolled back,
 and does not ship.
 
-`target` is UTF-8 `std::string`, not `std::wstring`. `wchar_t` is 16-bit on
-Windows and 32-bit elsewhere, so a wide string in the domain would quietly
-tie the core to one platform's encoding — defeating the Linux build that
-proves the core is platform-free. `zerphyx-platform` converts to UTF-16 at
-the Win32 boundary; the core never sees a wide string.
+`target` is a UTF-8 `String`. `zerphyx-platform` converts to UTF-16 at the
+Win32 boundary; the core never sees a wide string, which is part of what
+keeps it building on Linux.
 
-## One uniform adapter interface
+### Process identity
+
+A `ProcessPriority` target is not a bare PID. PIDs are reused: after a crash
+or a reboot, a PID recorded in a journal may belong to an unrelated process,
+and v1's recovery would set that process's priority. The target encodes
+`pid`, executable name and process creation time, and `revert` does nothing
+unless all three still match.
+
+## One uniform adapter trait
 
 Every mutation kind is executed through a single contract, rather than five
 ports with ad-hoc methods:
 
-```cpp
-struct IMutationAdapter {
-    virtual MutationKind kind() const = 0;
-    virtual ActionResult capture(Mutation&) = 0;      // read-only
-    virtual ActionResult apply(const Mutation&) = 0;
-    virtual ActionResult verify(const Mutation&) = 0;
-    virtual ActionResult revert(const Mutation&) = 0;
-};
+```rust
+pub trait MutationAdapter {
+    fn kind(&self) -> MutationKind;
+    fn capture(&mut self, m: &mut Mutation) -> ActionResult;  // read-only
+    fn apply(&mut self, m: &Mutation) -> ActionResult;
+    fn verify(&mut self, m: &Mutation) -> ActionResult;
+    fn revert(&mut self, m: &Mutation) -> ActionResult;
+}
 ```
 
 This is what makes `Transaction` generic. In v1 each port had its own
@@ -306,10 +359,10 @@ and every caller re-implemented its own capture-apply-rollback sequence — so
 rollback logic existed five times, slightly differently each time.
 
 Here it exists once. Adding a new kind of system change means implementing
-this interface; journaling, ordering, verification and rollback come for free
+this trait; journaling, ordering, verification and rollback come for free
 and cannot be accidentally skipped.
 
-Read-only queries (`IProcessQuery`, `IPrivilege`) stay separate: they change
+Read-only queries (`ProcessQuery`, `Privilege`) stay separate: they change
 nothing, so they need no journaling, no rollback and no privilege.
 
 ### Why services produce two mutations
@@ -330,16 +383,26 @@ works, since a service still marked `SERVICE_DISABLED` refuses to start.
 
 Adding a mutation kind carries one obligation that is easy to miss:
 `SafetyValidator::validate_plan` must learn about it. When `ServiceRunState`
-was introduced, the validator still checked only `ServiceStartType`, so a
-plan that *stopped* a critical service would have passed. There is now a
-regression test for exactly that.
+was introduced in the C++ implementation, the validator still checked only
+`ServiceStartType`, so a plan that *stopped* a critical service would have
+passed. There is a regression test for exactly that, and it is ported.
+In Rust the validator matches on `MutationKind` exhaustively, so a new
+variant does not compile until the validator handles it.
+
+### Game profile transitions are transactions
+
+v1 switches between the global profile and a per-game profile by calling
+restore and apply methods directly and discarding their results. In v2 a
+transition is a `RestoreSystem` of the current session followed by an
+`ActivateCompetitiveMode` with the new profile — two journaled transactions,
+each with its own rollback.
 
 ## `Transaction` — six phases
 
 ```
-1. plan()      PolicyEngine → ordered vector<Mutation>, `after` filled
+1. plan()      PolicyEngine → ordered Vec<Mutation>, `after` filled
 2. capture()   each adapter fills `before`. Read-only. Nothing changed yet.
-3. persist()   journal.begin() + append(all) + FlushFileBuffers()
+3. persist()   journal.begin() + append_all() + FlushFileBuffers()
                ◄── POINT OF NO RETURN. Every pre-state is now durable.
 4. apply()     execute each mutation; after each, journal.mark(i, Applied) + flush
 5. verify()    re-read live state, compare against `after`
@@ -370,25 +433,51 @@ usually fail to commit too, and that *is* fatal.
 
 Every other journal write failure aborts the transaction.
 
+### Rollback scope
+
+A rollback inside a live transaction knows the true status of every mutation
+and reverts only those `Applied` or `Verified` (`RollbackScope::AppliedOnly`).
+
+A rollback driven by a journal read from disk does not: the status mark is
+written *after* the change lands, so there is always a window where the
+system is modified but the journal still says `Captured`. Recovery therefore
+reverts everything not already `Reverted` (`RollbackScope::Pessimistic`).
+Reverting a mutation that never landed writes back the value already there;
+skipping one that did loses the change forever.
+
 ## Crash recovery
 
-This is what phase 3 buys, and it is the whole reason for the journal.
+This is the whole reason for the journal.
 
 On service start, `RecoveryManager`:
 
 1. Scans `%ProgramData%\Zerphyx\journal\` for journals without a commit record
 2. Validates each record's CRC32C; truncates at the first bad record
-3. Reverts every mutation marked `Applied` but not `Reverted`, in reverse order
-4. Marks the journal `crashed → recovered`
-5. Emits `RecoveryCompleted` to any connected client
+3. **Validates every target against the policy table** — a journal entry whose
+   target is not a registry value, service or power setting that the policy
+   can produce is refused, not reverted
+4. Reopens the journal (`resume`) and reverts, in reverse order, every
+   mutation that may be live
+5. Marks the journal `crashed → recovered` with a commit record
+6. Emits `RecoveryCompleted` to any connected client
+
+Step 3 is defense in depth. The directory ACL already prevents a user process
+from writing a journal, but recovery runs as LocalSystem and writes `HKLM`:
+it must never be a primitive that writes whatever a file says. v1 had exactly
+that hole — it restored arbitrary registry values from a user-writable JSON
+file while elevated.
+
+Step 4 must reopen the file. Without it, recovery cannot write its marks or
+its commit record, the journal is found incomplete on every subsequent start,
+and the same session is reverted again forever — stomping any value the user
+has since set by hand.
 
 Because the service starts at boot, recovery runs even if the user never
-opens the UI again. In v1 this could not work: the pre-state only existed
-inside a dead process's heap.
+opens the UI again.
 
-**Acceptance test for this subsystem:** `TerminateProcess` on `zerphyxd`
-at each of the N mutation boundaries; on restart, system state must be
-bit-identical to pre-transaction. This runs in CI on a VM snapshot.
+**Acceptance test for this subsystem:** terminate `zerphyxd` at each of the N
+mutation boundaries; on restart, system state must be bit-identical to
+pre-transaction. This runs on a VM snapshot.
 
 ## Journal format
 
@@ -402,9 +491,11 @@ Commit   : a record with type == Commit, carrying the final SessionStatus
 ```
 
 All integers little-endian; `str` is a u32 length followed by UTF-8 bytes.
+The format is byte-compatible with the C++ implementation, so journals
+written by either can be read by the other during the port.
 
 The session id is a length-prefixed string, not a raw `u128`. The domain
-identifies sessions by string (`IClock::new_session_id`), and forcing that
+identifies sessions by string (`Clock::new_session_id`), and forcing that
 through a 16-byte UUID would mean the journal could only store ids the
 domain never promised to produce.
 
@@ -412,13 +503,14 @@ The CRC covers the type, seq and payload — **not** the length prefix. That is
 what makes a torn write detectable: a truncated record fails its CRC rather
 than being read as valid data of the wrong length.
 
-- Append-only. Written with `WriteFile` + `FlushFileBuffers` — no buffered
-  streams, no `std::ofstream`. A buffered stream reports success for bytes
-  still sitting in user space, which would make the write-ahead guarantee a
-  lie. The handle also carries `FILE_FLAG_WRITE_THROUGH`.
-- Opened with `CREATE_NEW`, never `CREATE_ALWAYS`. Silently truncating an
-  existing journal would destroy the pre-state of a session that may still
-  need rolling back.
+- Append-only. Written with `std::fs::File` (unbuffered: every `write_all` is
+  a `WriteFile`) followed by `File::sync_all()` (`FlushFileBuffers`). Never
+  through a `BufWriter`, which reports success for bytes still in user space
+  and would make the write-ahead guarantee a lie. The handle is opened with
+  `FILE_FLAG_WRITE_THROUGH` via `OpenOptionsExt::custom_flags`.
+- Opened with `OpenOptions::create_new(true)` (`CREATE_NEW`), never `create(true)`
+  + truncate. Silently truncating an existing journal would destroy the
+  pre-state of a session that may still need rolling back.
 
 ### Format vs. durability
 
@@ -426,10 +518,11 @@ The codec (framing, CRC, truncation, corruption handling) lives in
 `zerphyx-core` and is platform-free; only the durable write lives in
 `zerphyx-platform`.
 
-This split is deliberate. The Win32 durability primitive can only be
-exercised on a real machine, but the subtle bugs live in the format — so the
-format is tested exhaustively in the unit tier instead, including truncation
-at every single byte offset of a complete journal.
+This split is deliberate. Durability can only be exercised on a real machine,
+but the subtle bugs live in the format — so the format is tested exhaustively
+in the unit tier instead, including truncation at every single byte offset of
+a complete journal and property-based corruption with `proptest`.
+
 - Directory ACL: `SYSTEM:F`, `Administrators:F`, `Users:R`. The UI can read
   history; it cannot forge a journal.
 - Retention: last 20 sessions, or 30 days, whichever is larger.
@@ -442,7 +535,8 @@ at every single byte offset of a complete journal.
 
 # IPC Contract
 
-Transport: named pipe `\\.\pipe\zerphyx-v1`, message mode, overlapped I/O.
+Transport: named pipe `\\.\pipe\zerphyx-v1`, message mode, overlapped I/O
+(tokio's Windows named-pipe support on both ends).
 
 ## Security
 
@@ -452,14 +546,15 @@ The pipe is the privilege boundary. It is guarded on three levels:
    (FA), and the interactive user SID (GENERIC_READ | GENERIC_WRITE | FILE_WRITE_ATTRIBUTES).
    Never `NULL` DACL.
 2. **Client identity** — on connect the server calls `GetNamedPipeClientProcessId`,
-   opens the process, and verifies the image path's Authenticode signature
-   chains to the Zerphyx publisher certificate. An arbitrary user process
-   cannot issue privileged commands.
+   opens the process, and verifies with `WinVerifyTrust` that the image's
+   Authenticode signature chains to the Zerphyx publisher certificate. An
+   arbitrary user process cannot issue privileged commands.
 3. **Command authorization** — read-only commands (`GetStatus`, `ListProfiles`,
    `GetJournalHistory`) are open to a verified client. Mutating commands
    additionally require the caller to be in an interactive session.
 
-`FILE_FLAG_FIRST_PIPE_INSTANCE` is set to defeat pipe squatting.
+The first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` to
+defeat pipe squatting.
 
 ## Message set
 
@@ -478,6 +573,10 @@ Events (server → client, unsolicited)
            MutationApplied | TransactionFailed | RecoveryCompleted | LogLine
 ```
 
+Requests, responses and events are Rust enums in `zerphyx-ipc::protocol`,
+serialized with `serde`. Unknown variants and fields are rejected, not
+ignored.
+
 ## Encoding
 
 Binary envelope (`u32 length | u16 type | u16 flags | u32 correlation_id`)
@@ -486,10 +585,13 @@ carrying a JSON payload.
 JSON is chosen deliberately over protobuf/flatbuffers: traffic is a handful
 of messages per second, the payloads are small, and a debuggable wire format
 is worth more here than nanoseconds. Encoding is confined to
-`zerphyx-ipc/protocol.hpp` — swapping it later touches one file.
+`zerphyx-ipc::protocol` — swapping it later touches one module.
 
 `Hello` carries the protocol version. Version mismatch is a hard `Reject`;
 the client tells the user to update rather than degrading silently.
+
+The service enforces a maximum message length before allocating, and every
+payload is deserialized into a typed message before it reaches a use case.
 
 ---
 
@@ -500,7 +602,7 @@ reaches `capture()`:
 
 Zerphyx must never:
 
-- Disable a service in the critical set (see below)
+- Disable or stop a service in the critical set (see below)
 - Touch anti-cheat components (`vgc`, `vgk`, `EasyAntiCheat`, `BEService`, `faceit`)
 - Modify boot configuration (BCD)
 - Apply undocumented tweaks
@@ -508,8 +610,9 @@ Zerphyx must never:
 
 Protected service set: `wuauserv`, `WinDefend`, `BFE`, `MpsSvc`, `RpcSs`,
 `EventLog`, `Dhcp`, `Dnscache`, `LanmanWorkstation`, `nsi`, plus the
-anti-cheat set. Compiled in as `constexpr`; not configurable, not
-plugin-overridable.
+anti-cheat set. Compiled in as a `const` array; not configurable, not
+plugin-overridable. `policy.toml` mirrors it for audit, and a unit test
+asserts the two agree.
 
 If safety cannot be guaranteed, the transaction is aborted before phase 3 —
 before anything is durable, before anything is applied.
@@ -518,21 +621,28 @@ before anything is durable, before anything is applied.
 
 Every entry in the tweak table carries a documentation reference. Under the
 project's own "zero undocumented tweaks" rule, each must cite a Microsoft
-source or be removed. **`TcpAckFrequency` / `TCPNoDelay` (the Nagle tweak
-in `registry_adapter.py`) does not have current Microsoft documentation for
-Windows 10/11 and should be re-evaluated or dropped during the port** — v1
-applies it today.
+source or be removed. The audit in `docs/POLICY_AUDIT.md` found four verified
+no-ops, one tweak that requires a reboot, and one undocumented tweak
+(`TCPNoDelay` at the per-interface path). It also covers the timer
+resolution change, which since Windows 10 2004 affects only the calling
+process.
+
+Policy changes are deliberately **not** made during the port: behavioral
+parity with v1 is the acceptance bar, and changing the table at the same
+time would make any difference impossible to attribute.
 
 ---
 
 # Observability
 
-Two sinks, both fed from `ILogSink` in the domain:
+Two sinks, both fed from `LogSink` in the domain:
 
 - **Windows Event Log** (`Zerphyx` source) — system mutations. Survives
   disk cleanup, visible to IT/support, tamper-evident.
 - **Rotating file** `%ProgramData%\Zerphyx\logs\zerphyx.log` — application flow.
   10 MB × 5 files.
+
+Internally the service uses `tracing`; the two sinks are `tracing` layers.
 
 Every mutation entry records: timestamp, session id, mutation kind, target,
 previous value, new value, result, error. Mutation logging happens through
@@ -548,25 +658,35 @@ both a sink and the client.
 
 # Build & Toolchain
 
-- **CMake** 3.28+, `CMakePresets.json`, Ninja generator
-- **MSVC** 19.4x (VS 2022), `/std:c++20 /permissive- /W4 /WX`
-- **vcpkg** manifest mode: `qtbase`, `catch2`, `nlohmann-json`
-- **Hardening** (all targets): `/guard:cf /CETCOMPAT /DYNAMICBASE
-  /HIGHENTROPYVA /NXCOMPAT /Qspectre /sdl`
-- **Sanitizers**: `/fsanitize=address` on the debug preset
-- **Authenticode**: mandatory on all four executables. Not cosmetic — the
-  service's client-verification check depends on it.
+- **Rust** stable, pinned in `rust-toolchain.toml`, target
+  `x86_64-pc-windows-msvc` (MSVC linker from the VS 2022 Build Tools)
+- **Cargo workspace** with shared `[workspace.lints]`:
+  `unsafe_code = "forbid"` (overridden only in `zerphyx-platform`),
+  `unused_must_use = "deny"`, `clippy::all = "deny"`
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` gate CI
+- `cargo deny check` for licenses, advisories and duplicate dependencies
+- **Hardening** (`.cargo/config.toml`, all binaries):
+  - `-C control-flow-guard` (Control Flow Guard)
+  - `-C link-arg=/CETCOMPAT` (shadow stack)
+  - `-C target-feature=+crt-static` (no VC++ Redistributable at install)
+  - ASLR, high-entropy VA and DEP are on by default for the MSVC target
+  - Release profile: `panic = "abort"` in the service is **not** used — a
+    panic must unwind to the dispatcher so the active transaction can roll
+    back; `overflow-checks = true` is kept in release
+- **Authenticode**: mandatory on all three executables and the MSI. Not
+  cosmetic — the service's client-verification check depends on it.
 
 ## Test strategy
 
-| Tier | Scope | Needs |
-|---|---|---|
-| `tests/unit` | core domain + application against fakes | nothing; runs on any OS in CI |
-| `tests/platform` | each adapter applies and reverts for real | Windows + admin, VM snapshot |
-| `tests/crash` | `TerminateProcess` at every mutation boundary | VM snapshot, gated nightly |
+| Tier | Scope | Command | Needs |
+|---|---|---|---|
+| unit | core domain + application against `zerphyx-testkit` fakes | `cargo test -p zerphyx-core` | nothing; runs on any OS in CI |
+| platform | each adapter applies and reverts for real | `cargo test -p zerphyx-platform --features platform-tests` | Windows + admin, VM snapshot |
+| crash | terminate at every mutation boundary | `cargo test --test crash --features platform-tests` | VM snapshot, gated nightly |
 
-The 2,257 lines of existing Python tests are the behavioral specification
-for the unit tier — see `MIGRATION.md` phase 1.
+The C++ Catch2 suites (unit, platform, crash) are the specification for the
+Rust tests, and the Python v1 suite remains the behavioral reference — see
+`MIGRATION.md`.
 
 ---
 
@@ -574,20 +694,16 @@ for the unit tier — see `MIGRATION.md` phase 1.
 
 Plugins were architecturally reserved in v1 and remain unimplemented.
 
-In v2 a plugin is a signed DLL exporting a factory that returns
-`IMutationProvider`:
+A plugin **proposes mutations**. It does not apply them. The core still
+validates against `SafetyValidator`, journals, applies, and rolls back. A
+plugin therefore cannot bypass the safety model or the transaction — the
+worst it can do is propose something that gets rejected.
 
-```cpp
-struct IMutationProvider {
-    virtual std::vector<Mutation> plan(const GameProfile&) = 0;
-    virtual ~IMutationProvider() = default;
-};
-```
-
-Note the shape: a plugin **proposes mutations**. It does not apply them.
-The core still validates against `SafetyValidator`, journals, applies, and
-rolls back. A plugin therefore cannot bypass the safety model or the
-transaction — the worst it can do is propose something that gets rejected.
+Rust has no stable ABI, so a plugin is not a Rust `dyn Trait` across a DLL
+boundary. The planned shape is a signed DLL exporting a single `extern "C"`
+function that receives a serialized `GameProfile` and returns a serialized
+list of proposed mutations, which the service deserializes and validates
+like any other untrusted input.
 
 Unsigned plugins do not load. Ships no earlier than v2.2.
 

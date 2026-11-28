@@ -5,9 +5,12 @@ project's own rule: *"Never apply undocumented or unsafe tweaks."*
 
 Sources are Microsoft documentation, verified August 2026. Nothing was
 changed in this pass — Phase 0 preserves v1 behavior by design, because
-behavioral parity is the acceptance bar for the C++ port. This document
-records what needs a decision **before** the tweak table is locked into
-`zerphyx-core`.
+behavioral parity is the acceptance bar for the native port (first in C++,
+now in Rust --- see `MIGRATION.md`). This document records what needs a
+decision **before** the tweak table is locked into `zerphyx-core`.
+
+An addendum from the Rust migration study (November 2026) covers the timer
+resolution change, which is not a registry tweak but has the same problem.
 
 The audit is machine-readable: every finding is encoded in
 [`policy/policy.toml`](../policy/policy.toml) as `provenance` and
@@ -119,7 +122,7 @@ in `CONTRIBUTING.md` ("Every entry in the policy table must cite current
 Microsoft documentation... Undocumented tweaks are rejected regardless of
 measured benefit") it should be dropped.
 
-Recommendation: **drop before the C++ port.**
+Recommendation: **drop before the table is locked into the Rust core.**
 
 ---
 
@@ -153,7 +156,7 @@ No current Windows 10/11 documentation exists. The key is still honored by
 the scheduler.
 
 Recommendation: acceptable to keep, flagged as `legacy-documented`.
-Confirm before locking into the C++ policy table.
+Confirm before locking into the Rust policy table.
 
 ---
 
@@ -172,7 +175,7 @@ changing the default value without careful study of the environment."*
 
 ---
 
-## Recommended action before Phase 1
+## Recommended actions
 
 If every recommendation above were applied, the table would go from 9
 tweaks to 4 — and lose nothing that currently works:
@@ -194,8 +197,43 @@ project's stated principles ask for. A tool that advertises "no
 undocumented tweaks" and "transparency over gimmicks" should not ship four
 registry writes that Microsoft documents as having no effect.
 
-**These changes are deliberately not applied yet.** Phase 1 ports v1
-behavior to C++ and validates against the existing test suite; changing
-the tweak table at the same time would make any behavioral difference
-impossible to attribute. Apply them as a separate, explicit change — before
-Phase 1 if the decisions are made quickly, after cutover otherwise.
+**These changes are deliberately not applied yet.** The native port (C++,
+now Rust) reproduces v1 behavior and validates against the existing test
+suites; changing the tweak table at the same time would make any behavioral
+difference impossible to attribute. Apply them as a separate, explicit
+change --- after cutover, unless the decisions are made before phase R1
+locks the table into the Rust core.
+
+---
+
+## Addendum — timer resolution (November 2026)
+
+Every profile in v1 enables `high_resolution_timer`, which calls
+`timeBeginPeriod(1)` in the Zerphyx process. The C++ v2 adapter calls
+`NtSetTimerResolution` from the service instead.
+
+Microsoft's documentation for
+[`timeBeginPeriod`](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod)
+states that, starting with Windows 10 version 2004, the call no longer
+changes the global timer resolution: it applies to the process that made the
+request, and processes that did not request a higher resolution get no
+guarantee. Windows 11 adds that the request may be ignored for a process
+whose windows are minimized or fully hidden --- which is the normal state of
+Zerphyx, running in the tray.
+
+Consequences:
+
+- In v1 the change raises the timer resolution of Zerphyx itself, not of the
+  game. Against the stated purpose, it is a **verified no-op** on every
+  Windows version Zerphyx supports (Windows 10 21H2+).
+- Moving the call into the service, as v2 does, does not change this: the
+  service is another process.
+- The game can request its own resolution, and most engines already do.
+
+| Change | Finding | Action |
+|---|---|---|
+| Timer resolution (`high_resolution_timer`) | no-op for the game since Windows 10 2004 | product decision --- drop, or keep only with a documented system-wide mechanism; do not market it as a latency improvement |
+
+Like the registry findings, this is recorded and **not** applied during the
+port. The Rust `TimerResolution` adapter is ported for parity, and the UI
+should stop presenting it as an optimization once the decision is made.

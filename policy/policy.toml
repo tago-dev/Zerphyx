@@ -2,7 +2,8 @@
 # Zerphyx — Canonical Policy Table
 #==============================================================================
 # Fonte unica de verdade para tweaks, servicos e deteccao de jogos.
-# Consumida pela v1 (Python, via tomllib) e pela v2 (C++, via toml++).
+# Consumida pela v1 (Python, via tomllib) e pela v2 (Rust, via os crates
+# serde + toml). Durante o port, tambem pela implementacao C++ de referencia.
 #
 # Ver MIGRATION.md Fase 0: divergir esta tabela entre as duas
 # implementacoes seria invisivel e perigoso.
@@ -13,7 +14,7 @@
 #   documented        Documentado pela Microsoft para Windows 10/11.
 #   legacy-documented Documentado, mas em material de versao anterior.
 #   undocumented      Sem documentacao oficial. VIOLA o principio declarado
-#                     do projeto e exige decisao antes do port para C++.
+#                     do projeto e exige decisao antes do port para Rust.
 #
 #------------------------------------------------------------------------------
 # CAMPO `effect` — o que o tweak realmente faz
@@ -199,7 +200,7 @@ note = """
 A codificacao e documentada, mas apenas em material de Windows Server 2003.
 Nao ha documentacao atual para Windows 10/11 — a chave continua honrada
 pelo scheduler, porem a referencia e legada.
-Confirmar antes de travar no port para C++.
+Confirmar antes de travar no port para Rust.
 """
 
 #------------------------------------------------------------------------------
