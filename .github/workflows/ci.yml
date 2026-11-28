@@ -56,7 +56,13 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The hosted runner is elevated, so the ETW watcher tests run for real
+      # here (they cannot on an unelevated developer shell). The variable
+      # makes "not elevated" a failure, so those tests can never pass in CI
+      # by being skipped.
       - name: Test
+        env:
+          ZERPHYX_EXPECT_ELEVATED: "1"
         run: cargo test --workspace --locked
 
   # ---------------------------------------------------------------------------

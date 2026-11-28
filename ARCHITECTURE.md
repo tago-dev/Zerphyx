@@ -152,7 +152,7 @@ zerphyx/
 │   │       ├── service_adapter.rs    # SCM via windows-service
 │   │       ├── timer_adapter.rs      # timeBeginPeriod (process-scoped, documented)
 │   │       ├── privilege_adapter.rs  # token inspection
-│   │       ├── etw_process_watcher.rs# replaces the WMI watcher
+│   │       ├── process_watcher/      # ETW + Toolhelp polling + fallback; replaces WMI
 │   │       ├── file_journal.rs       # write-ahead log on disk
 │   │       ├── policy_loader.rs      # policy.toml → PolicyTable
 │   │       ├── cleanup_adapter.rs

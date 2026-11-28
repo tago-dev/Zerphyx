@@ -6,4 +6,5 @@
 pub mod journal;
 pub mod log_sink;
 pub mod mutation_adapter;
+pub mod process_watcher;
 pub mod system_query;
