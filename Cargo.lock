@@ -592,6 +592,8 @@ dependencies = [
 name = "zerphyx-platform"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "serde",
+ "toml",
  "windows",
  "zerphyx-core",
  "zerphyx-testkit",

@@ -153,9 +153,10 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
 > Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
 > `process_adapter.rs`, `service_adapter.rs`, `privilege_adapter.rs`,
-> `registry_adapter.rs`, `win32_util.rs` -- every adapter. 75 tests in the
-> crate, all green locally with the hardening flags (160 in the
-> workspace), clippy clean: every C++ journal, service and adapter test
+> `registry_adapter.rs`, `win32_util.rs` -- every adapter -- and
+> `policy_loader.rs`. 91 tests in the crate, all green locally with the
+> hardening flags (176 in the workspace), clippy clean: every C++ journal,
+> service and adapter test
 > (`test_adapters.cpp` in full), and an end-to-end tier where the core's
 > `Transaction` and `RecoveryManager` run on the real disk journal (a
 > session cut by a dead process is restored from disk alone and the next
@@ -174,6 +175,21 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > yet** (the development shell is not elevated); without elevation they
 > fail on their gate rather than pass vacuously. Stopping and starting a
 > real service process stays with the elevated crash tier on a VM.
+>
+> `policy_loader.rs` (`serde` + `toml`) is the one module of the crate
+> that needs no Win32, so it builds on every OS and the Linux job loads
+> the real `policy.toml` through it -- not yet verified, as the Linux
+> target is not installed on the development machine. Its tests load the
+> canonical file, check every field's type (`0xFFFFFFFF` arrives as
+> `u32::MAX`, the audit's 4 no-ops and 1 undocumented tweak survive), and
+> feed it to `PolicyEngine` and `SafetyValidator`: a full plan from the
+> real policy passes both and `can_produce` accepts every mutation in it.
+> Like v1 it fails closed; beyond v1 it also refuses unknown fields (a
+> typo such as `per_adaptor` would otherwise be ignored), a `value` that
+> does not match its `value_type` or does not fit a DWORD, `per_adapter`
+> disagreeing with the `{adapter_guid}` placeholder, an unknown hive, a
+> `|` in a key or value name, a malformed power GUID, a service listed as
+> both critical and tunable, and empty names.
 >
 > The service adapters use the `windows` crate's SCM bindings, not
 > `windows-service`: its `change_config` writes a whole configuration,
@@ -240,8 +256,8 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > `Mutation` records whether the *value* existed, not the key; fixing it
 > needs a journal format change and is deferred.
 >
-> **Next, in order:** `policy_loader`, the crash harness (the R2 exit
-> gate), then the ETW watcher and the `%ProgramData%` ACL. A first run of
+> **Next, in order:** the crash harness (the R2 exit gate), then the ETW
+> watcher and the `%ProgramData%` ACL. A first run of
 > `cargo test -p zerphyx-platform --features platform-tests` in an
 > elevated shell is still owed.
 

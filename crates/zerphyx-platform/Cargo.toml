@@ -10,9 +10,11 @@ publish.workspace = true
 
 [dependencies]
 zerphyx-core.workspace = true
+serde.workspace = true
+toml.workspace = true
 
-# Everything below the core is Windows-only. On any other OS this crate
-# compiles to an empty library, so `cargo test --workspace` still runs on the
+# Everything that calls Win32 is Windows-only. On any other OS only the
+# policy loader is built, so `cargo test --workspace` still runs on the
 # Linux portability job.
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

@@ -40,6 +40,7 @@ zerphyx-core = { path = "crates/zerphyx-core" }
 zerphyx-platform = { path = "crates/zerphyx-platform" }
 zerphyx-testkit = { path = "crates/zerphyx-testkit" }
 proptest = "1"
+serde = { version = "1", features = ["derive"] }
 toml = "1"
 windows = "0.62"
 
