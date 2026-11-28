@@ -155,16 +155,17 @@ zerphyx/
 │   │       ├── process_watcher/      # ETW + Toolhelp polling + fallback; replaces WMI
 │   │       ├── file_journal.rs       # write-ahead log on disk
 │   │       ├── data_directory.rs     # %ProgramData%\Zerphyx ACL: owner, protected DACL, no junctions
+│   │       ├── pipe_server.rs        # the pipe: DACL, first instance, overlapped I/O, client PID
 │   │       ├── policy_loader.rs      # policy.toml → PolicyTable
 │   │       ├── cleanup_adapter.rs
 │   │       └── event_log_sink.rs     # Windows Event Log + rotating file
 │   │
 │   ├── zerphyx-ipc/
 │   │   └── src/
-│   │       ├── protocol.rs           # versioned envelope + message set
-│   │       ├── pipe_server.rs
-│   │       ├── pipe_client.rs
-│   │       └── pipe_security.rs      # DACL construction, client verification
+│   │       ├── envelope.rs           # 12-byte header, strict framing
+│   │       ├── protocol.rs           # message set
+│   │       ├── stream.rs             # frames over any Read / Write
+│   │       └── client.rs             # handshake + calls, std only, no unsafe
 │   │
 │   ├── zerphyx-testkit/              # fakes of every port, failure injection
 │   │
@@ -545,9 +546,15 @@ Transport: named pipe `\\.\pipe\zerphyx-v1`, message mode, overlapped I/O
 
 The pipe is the privilege boundary. It is guarded on three levels:
 
-1. **DACL** — built explicitly at creation: `SYSTEM` (FA), `BUILTIN\Administrators`
-   (FA), and the interactive user SID (GENERIC_READ | GENERIC_WRITE | FILE_WRITE_ATTRIBUTES).
-   Never `NULL` DACL.
+1. **DACL** — built explicitly at creation, protected, never `NULL`:
+   `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;IU)`. Interactive users
+   (`IU`) get `FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES`
+   and nothing more. Not `GENERIC_WRITE`: it includes `FILE_APPEND_DATA`,
+   which on a pipe is `FILE_CREATE_PIPE_INSTANCE`, and would let any user
+   add a server instance beside the service's and answer its clients.
+   `IU` rather than the console user's SID, so the DACL does not have to be
+   rebuilt on every logon or session switch; level 3 checks the session.
+   The pipe also sets `PIPE_REJECT_REMOTE_CLIENTS`.
 2. **Client identity** — on connect the server calls `GetNamedPipeClientProcessId`,
    opens the process, and verifies with `WinVerifyTrust` that the image's
    Authenticode signature chains to the Zerphyx publisher certificate. An
@@ -557,7 +564,20 @@ The pipe is the privilege boundary. It is guarded on three levels:
    additionally require the caller to be in an interactive session.
 
 The first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` to
-defeat pipe squatting.
+defeat pipe squatting: if anyone holds the name, the service fails to start
+instead of becoming a second instance of their pipe. Clients connect with
+identification-level impersonation only, so a process holding the pipe can
+learn who connected but never act as them.
+
+Open: the client does not yet check that the server is the service. If a
+user process takes the name while the service is stopped, clients would
+talk to it. The check (`GetNamedPipeServerProcessId`, then the process is
+`zerphyxd` running as `LocalSystem`) needs Win32, so it cannot live in the
+`unsafe`-free `zerphyx-ipc`; it lands with the client verification work.
+
+Where the code lives: the server end (`zerphyx_platform::pipe_server`)
+needs Win32 and `unsafe`; the client (`zerphyx_ipc::client`) is plain
+`std`, so the UI and CLI depend on nothing that can change the machine.
 
 ## Message set
 

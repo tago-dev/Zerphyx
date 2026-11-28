@@ -80,11 +80,12 @@ pub fn data_root() -> PathBuf {
     program_data().join("Zerphyx")
 }
 
-/// A security descriptor built from SDDL, freed on drop.
-struct Descriptor(PSECURITY_DESCRIPTOR);
+/// A security descriptor built from SDDL, freed on drop. Shared with the
+/// pipe server, which needs the same conversion.
+pub(crate) struct Descriptor(pub(crate) PSECURITY_DESCRIPTOR);
 
 impl Descriptor {
-    fn from_sddl(sddl: &str) -> Result<Self, String> {
+    pub(crate) fn from_sddl(sddl: &str) -> Result<Self, String> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: `sddl` outlives the call; on success Windows stores a
         // LocalAlloc'd descriptor, owned and freed by `Descriptor`.
