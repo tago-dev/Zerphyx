@@ -24,8 +24,15 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_Services",
     "Win32_System_Threading",
 ] }
+
+[features]
+# Adds a real, throwaway Windows service to the plan: the gate then stops,
+# disables and restores it at every boundary. Needs an elevated shell; the
+# CI runner is elevated and discarded after the job.
+platform-tests = []
 
 # Same table as zerphyx-platform (see the note there): the scratch-state
 # reader uses raw Win32, deliberately not the adapters under test.

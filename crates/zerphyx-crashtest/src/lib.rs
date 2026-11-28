@@ -9,11 +9,16 @@
 //! under test: an adapter that writes and reads a value wrong in the same way
 //! would verify itself; an independent reader cannot be fooled that way.
 //!
-//! Only HKCU, a scratch directory and a child process are touched. The gate
-//! needs no administrator rights and cannot damage a real machine.
+//! By default only HKCU, a scratch directory and a child process are
+//! touched: the gate needs no administrator rights and cannot damage a real
+//! machine. With `--features platform-tests` it also stops, disables and
+//! restores a throwaway service it registers itself (`service`), which needs
+//! an elevated shell.
 
 #[cfg(windows)]
 pub mod scratch;
+#[cfg(windows)]
+pub mod service;
 
 /// The harness's exit code when it was killed on purpose. Distinctive, so an
 /// injected crash cannot be mistaken for a panic, an access violation or a

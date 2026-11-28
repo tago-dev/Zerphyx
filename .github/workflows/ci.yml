@@ -73,6 +73,13 @@ jobs:
       - name: Platform tests (elevated, mutating)
         run: cargo test -p zerphyx-platform --features platform-tests --test service_adapter --locked
 
+      # The crash gate again, with a real throwaway service in the plan: the
+      # harness registers itself as a service, and every boundary is swept
+      # with it stopped, disabled and restored. This is what closes "every
+      # adapter" in the R2 exit criterion.
+      - name: Crash gate with a real service (elevated, mutating)
+        run: cargo test -p zerphyx-crashtest --features platform-tests --locked
+
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).
   #

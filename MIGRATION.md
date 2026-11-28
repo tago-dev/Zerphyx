@@ -278,9 +278,9 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > The plan covers registry (restore a DWORD, restore a string, delete a
 > value that did not exist), process priority on a separate long-lived
 > process, the power scheme (re-applying the active one: zero net change)
-> and the timer -- every adapter that can run unelevated; C++ covered
-> registry and priority. Recovery runs with a guard that permits exactly
-> the gate's targets, not a permit-all.
+> and the timer -- every adapter that can run unelevated (services: see
+> below); C++ covered registry and priority. Recovery runs with a guard
+> that permits exactly the gate's targets, not a permit-all.
 >
 > The gate was checked against deliberate breakage, each reverted
 > afterwards: a registry adapter that skips deleting a value that did not
@@ -365,14 +365,26 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > start (R3) and the installer at install (R5); `FileJournal` does not,
 > since its tests use temp folders.
 >
+> **Services in the gate.** With `--features platform-tests` the gate
+> registers the crash harness itself as a throwaway service
+> (`--mode service`: a minimal SCM dispatcher that reports running and
+> stops on request, running as `LocalService`) and puts the policy's own
+> pair for it at the front of the plan, in `PolicyEngine::plan`'s order:
+> stop, then disable. Every boundary is then swept with the service in the
+> probe (state and start type, read with raw SCM calls, not the adapters)
+> -- so a crash after the disable but before its journal mark must still
+> be undone as "restore demand start, then restart", the only order in
+> which a disabled service can come back. It is the same test as the
+> unelevated gate, not a second one beside it: both mutate the same HKCU
+> key and sleeper. Unelevated the feature build fails on its elevation
+> check; the CI runner runs it (step "Crash gate with a real service").
+>
 > **What keeps R2 open:**
 >
-> - **Services are not in the gate.** Stopping, starting and reconfiguring
->   a service need elevation and belong on a VM snapshot; the exit
->   criterion says "every adapter". A `platform-tests` variant of the
->   gate with a throwaway service is the remaining piece. The elevated,
->   disposable CI runner can host it; it needs a service binary that
->   really starts and stops (a `cmd.exe` placeholder does not).
+> - **The service sweep has not run yet.** Its first execution is the CI
+>   run of the PR that adds it; locally only the unelevated gate, the
+>   elevation refusal and the dispatcher's refusal to run outside the SCM
+>   were checked.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record

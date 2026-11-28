@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use zerphyx_core::{JournalCodec, SessionStatus};
-use zerphyx_crashtest::{CRASH_EXIT_CODE, SESSION_ID, scratch};
+use zerphyx_crashtest::{CRASH_EXIT_CODE, SESSION_ID, scratch, service};
 
 const HARNESS: &str = env!("CARGO_BIN_EXE_zerphyx-crash-harness");
 
@@ -36,12 +36,17 @@ struct Run {
     stderr: String,
 }
 
-fn harness(journal: &Path, pid: u32, mode: &str, kill_at: u32) -> Run {
-    let output = Command::new(HARNESS)
+fn harness(journal: &Path, world: &World<'_>, mode: &str, kill_at: u32) -> Run {
+    let mut command = Command::new(HARNESS);
+    command
         .args(["--mode", mode, "--journal"])
         .arg(journal)
-        .args(["--session", SESSION_ID, "--pid", &pid.to_string()])
-        .args(["--kill-at", &kill_at.to_string()])
+        .args(["--session", SESSION_ID, "--pid", &world.pid.to_string()])
+        .args(["--kill-at", &kill_at.to_string()]);
+    if let Some(service) = world.service {
+        command.args(["--service", service]);
+    }
+    let output = command
         .stdin(Stdio::null())
         .output()
         .expect("the harness starts");
@@ -117,7 +122,32 @@ impl Drop for JournalDir {
     }
 }
 
-/// Restores the scratch state even when an assertion fails mid-sweep.
+/// Everything the plan touches: the sleeper's priority, and -- in the
+/// elevated variant -- the throwaway service.
+struct World<'a> {
+    pid: u32,
+    service: Option<&'a str>,
+}
+
+impl World<'_> {
+    fn probe(&self) -> String {
+        let mut probe = scratch::probe(self.pid);
+        if let Some(name) = self.service {
+            probe.push_str(&service::probe(name));
+        }
+        probe
+    }
+
+    fn reset(&self) {
+        scratch::reset_baseline(self.pid).unwrap();
+        if let Some(name) = self.service {
+            service::reset_baseline(name).unwrap();
+        }
+    }
+}
+
+/// Restores the scratch state even when an assertion fails mid-sweep. (The
+/// service is deleted by its own guard.)
 struct ScratchGuard(u32);
 
 impl Drop for ScratchGuard {
@@ -127,22 +157,54 @@ impl Drop for ScratchGuard {
     }
 }
 
-/// One test, not one per boundary: every iteration mutates the same HKCU key
-/// and the same sleeper, so parallel iterations would fail each other for
-/// reasons that have nothing to do with the code.
+/// The elevated variant's service: registered here, deleted on drop.
+#[cfg(feature = "platform-tests")]
+fn gate_service() -> Option<service::GateService> {
+    use zerphyx_core::Privilege;
+    assert!(
+        zerphyx_platform::PrivilegeAdapter.is_elevated(),
+        "platform-tests needs an elevated shell"
+    );
+    Some(service::GateService::install(Path::new(HARNESS)).unwrap())
+}
+
+#[cfg(not(feature = "platform-tests"))]
+fn gate_service() -> Option<service::GateService> {
+    None
+}
+
+/// One test, not one per boundary: every iteration mutates the same HKCU key,
+/// the same sleeper and the same service, so parallel iterations would fail
+/// each other for reasons that have nothing to do with the code. For the
+/// same reason the elevated variant is this test with a service added, not a
+/// second test running beside it.
 #[test]
 fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
     let sleeper = Sleeper::spawn();
-    let pid = sleeper.pid();
+    let gate_service = gate_service();
+    let world = World {
+        pid: sleeper.pid(),
+        service: gate_service.as_ref().map(|service| service.name.as_str()),
+    };
     let journal = JournalDir::new();
-    let _cleanup = ScratchGuard(pid);
+    let _cleanup = ScratchGuard(world.pid);
 
-    scratch::reset_baseline(pid).unwrap();
-    let baseline = scratch::probe(pid);
+    world.reset();
+    let baseline = world.probe();
+    if let Some(name) = world.service {
+        assert_eq!(
+            service::probe(name),
+            format!(
+                "Service.state=4\nService.start={}\n",
+                service::BASELINE_START_TYPE
+            ),
+            "the service must be running on demand start before the sweep"
+        );
+    }
 
     // One uninterrupted run: how many boundaries there are, and what a fully
     // applied optimization looks like.
-    let complete = harness(&journal.0, pid, "run", 0);
+    let complete = harness(&journal.0, &world, "run", 0);
     assert_eq!(
         complete.code,
         Some(0),
@@ -151,14 +213,25 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
     );
     let boundaries = field(&complete, "boundaries").expect("the harness reports its boundaries");
     // The C++ plan (3 registry + priority) had 30. This one adds power and
-    // timer; fewer would mean a decorator stopped ticking somewhere.
-    assert!(boundaries >= 30, "only {boundaries} boundaries");
+    // timer, and the service pair adds six boundaries per mutation; fewer
+    // would mean a decorator stopped ticking somewhere.
+    let minimum = if world.service.is_some() { 42 } else { 30 };
+    assert!(boundaries >= minimum, "only {boundaries} boundaries");
 
-    let optimized = scratch::probe(pid);
+    let optimized = world.probe();
     assert_ne!(
         optimized, baseline,
         "the plan must actually change something"
     );
+    if let Some(name) = world.service {
+        // SERVICE_STOPPED (1), SERVICE_DISABLED (4): the real policy's pair
+        // really ran against a real process.
+        assert_eq!(
+            service::probe(name),
+            "Service.state=1\nService.start=4\n",
+            "the service was not stopped and disabled"
+        );
+    }
     assert_eq!(journal.committed_status(), Some(SessionStatus::Committed));
 
     let mut finished_before_recovery = 0;
@@ -166,10 +239,10 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
         let at = format!("kill at boundary {kill_at} of {boundaries}");
 
         journal.clear();
-        scratch::reset_baseline(pid).unwrap();
-        assert_eq!(scratch::probe(pid), baseline, "{at}: reset failed");
+        world.reset();
+        assert_eq!(world.probe(), baseline, "{at}: reset failed");
 
-        let crashed = harness(&journal.0, pid, "run", kill_at);
+        let crashed = harness(&journal.0, &world, "run", kill_at);
         // It must die where asked -- not finish, not fall over some other
         // way. A clean exit would mean the boundary was never reached and the
         // iteration proved nothing.
@@ -188,7 +261,7 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
             finished_before_recovery += 1;
         }
 
-        let recovery = harness(&journal.0, pid, "recover", 0);
+        let recovery = harness(&journal.0, &world, "recover", 0);
         assert_eq!(
             recovery.code,
             Some(0),
@@ -197,7 +270,7 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
             recovery.stderr
         );
 
-        let recovered = scratch::probe(pid);
+        let recovered = world.probe();
         if committed {
             assert_eq!(
                 recovered, optimized,
@@ -213,7 +286,7 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
 
         // Convergence: a second start finds nothing to do. If it still saw
         // the session as incomplete, recovery would revert it on every boot.
-        let second = harness(&journal.0, pid, "recover", 0);
+        let second = harness(&journal.0, &world, "recover", 0);
         assert_eq!(
             second.code,
             Some(0),
@@ -226,7 +299,7 @@ fn recovery_restores_the_machine_after_a_crash_at_every_mutation_boundary() {
             "{at}: recovery did not converge"
         );
         assert_eq!(
-            scratch::probe(pid),
+            world.probe(),
             recovered,
             "{at}: second recovery moved state"
         );

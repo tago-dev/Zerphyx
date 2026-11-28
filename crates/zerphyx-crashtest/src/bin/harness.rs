@@ -15,6 +15,11 @@
 //! * `sleep`   -- a long-lived process for the priority mutation to target;
 //!   it must outlive the crashing harness, or recovery would find nothing to
 //!   restore and the priority path would silently go untested
+//! * `service` -- run as the throwaway Windows service the elevated gate
+//!   stops and restarts (started by the SCM, never by hand)
+//!
+//! `--service NAME` adds that service to the plan of `run`, and to what the
+//! guard of `recover` permits.
 //!
 //! This is a test tool, so it prints: results to stdout for the driver,
 //! log lines to stderr for whoever reads a failing run.
@@ -46,8 +51,10 @@ mod harness {
         RecoveryManager, SessionStatus, TargetGuard, Transaction,
     };
     use zerphyx_crashtest::{CRASH_EXIT_CODE, scratch};
+    use zerphyx_platform::service_adapter::SERVICE_DISABLED;
     use zerphyx_platform::{
-        FileJournal, PowerAdapter, ProcessAdapter, RegistryAdapter, TimerAdapter,
+        FileJournal, PowerAdapter, ProcessAdapter, RegistryAdapter, ServiceRunStateAdapter,
+        ServiceStartTypeAdapter, TimerAdapter,
     };
 
     // -----------------------------------------------------------------------
@@ -192,8 +199,10 @@ mod harness {
 
     /// Recovery permits exactly what this harness's plan can contain -- a
     /// narrower guard than the real policy (which would refuse the HKCU
-    /// scratch key), never a permit-all.
-    struct GateGuard;
+    /// scratch key and the throwaway service), never a permit-all.
+    struct GateGuard {
+        service: Option<String>,
+    }
 
     impl TargetGuard for GateGuard {
         fn permits(&self, mutation: &Mutation) -> bool {
@@ -202,7 +211,9 @@ mod harness {
                 MutationKind::PowerPlan => mutation.target == "active_scheme",
                 MutationKind::TimerResolution => mutation.target == "system",
                 MutationKind::ProcessPriority => true, // the adapter checks identity
-                MutationKind::ServiceStartType | MutationKind::ServiceRunState => false,
+                MutationKind::ServiceStartType | MutationKind::ServiceRunState => {
+                    self.service.as_deref() == Some(mutation.target.as_str())
+                }
             }
         }
     }
@@ -211,17 +222,35 @@ mod harness {
     // The plan
     // -----------------------------------------------------------------------
 
-    /// Every revert path that behaves differently, on every adapter that can
-    /// run unelevated: restore a number, restore a string, delete a value
-    /// that was not there, re-apply the power scheme (zero net change), put a
-    /// live process back to its priority class, release a timer period.
-    /// Services need elevation and a VM; they are not in this plan.
-    fn build_plan(priority_pid: u32) -> Result<Vec<Mutation>, String> {
+    /// Every revert path that behaves differently, on every adapter: restore
+    /// a number, restore a string, delete a value that was not there,
+    /// re-apply the power scheme (zero net change), put a live process back
+    /// to its priority class, release a timer period -- and, given a
+    /// service, the policy's own pair for it.
+    ///
+    /// The service pair comes first and in the order `PolicyEngine::plan`
+    /// emits it, stop then disable, because the order is what is under test:
+    /// reverting backwards must restore the start type before restarting, a
+    /// disabled service cannot be started.
+    fn build_plan(priority_pid: u32, service: Option<&str>) -> Result<Vec<Mutation>, String> {
         let registry = |name: &str, after: MutationValue| {
             Mutation::new(MutationKind::RegistryValue, scratch::target(name), after)
         };
         let active = PowerAdapter::active_scheme_guid()?;
-        Ok(vec![
+        let mut plan = Vec::new();
+        if let Some(service) = service {
+            plan.push(Mutation::new(
+                MutationKind::ServiceRunState,
+                service,
+                MutationValue::from("stopped"),
+            ));
+            plan.push(Mutation::new(
+                MutationKind::ServiceStartType,
+                service,
+                MutationValue::Dword(SERVICE_DISABLED),
+            ));
+        }
+        plan.extend([
             registry(scratch::EXISTING_DWORD, MutationValue::Dword(1)),
             registry(scratch::EXISTING_TEXT, MutationValue::from("optimized")),
             registry(scratch::ABSENT_VALUE, MutationValue::Dword(1)),
@@ -240,11 +269,14 @@ mod harness {
                 "system",
                 MutationValue::Dword(10_000),
             ),
-        ])
+        ]);
+        Ok(plan)
     }
 
     fn adapters() -> Vec<Box<dyn MutationAdapter>> {
         vec![
+            Box::new(ServiceRunStateAdapter),
+            Box::new(ServiceStartTypeAdapter),
             Box::new(RegistryAdapter),
             Box::new(PowerAdapter),
             Box::new(ProcessAdapter),
@@ -263,6 +295,7 @@ mod harness {
         session: String,
         pid: u32,
         kill_at: u32,
+        service: Option<String>,
     }
 
     fn parse(args: &[String]) -> Result<Options, String> {
@@ -281,6 +314,7 @@ mod harness {
                 "--kill-at" => {
                     options.kill_at = value()?.parse().map_err(|e| format!("--kill-at: {e}"))?;
                 }
+                "--service" => options.service = Some(value()?.clone()),
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -302,7 +336,7 @@ mod harness {
                 crash: Rc::clone(&crash),
             }));
         }
-        let plan = match build_plan(options.pid) {
+        let plan = match build_plan(options.pid, options.service.as_deref()) {
             Ok(plan) => plan,
             Err(reason) => {
                 eprintln!("cannot build the plan: {reason}");
@@ -337,7 +371,10 @@ mod harness {
         let (log, clock) = (StderrLog, FixedClock(options.session.clone()));
         let mut transaction =
             Transaction::new(registry, Box::new(FileJournal::new(journal)), &log, &clock);
-        let report = RecoveryManager::new(&GateGuard, &log).recover_if_needed(&mut transaction);
+        let guard = GateGuard {
+            service: options.service.clone(),
+        };
+        let report = RecoveryManager::new(&guard, &log).recover_if_needed(&mut transaction);
 
         println!("found={}", report.sessions_found);
         println!("recovered={}", report.sessions_recovered);
@@ -354,8 +391,8 @@ mod harness {
             Ok(options) => options,
             Err(reason) => {
                 eprintln!(
-                    "{reason}\nusage: zerphyx-crash-harness --mode <run|recover|sleep> \
-                     [--journal DIR] [--session ID] [--pid PID] [--kill-at N]"
+                    "{reason}\nusage: zerphyx-crash-harness --mode <run|recover|sleep|service> \
+                     [--journal DIR] [--session ID] [--pid PID] [--kill-at N] [--service NAME]"
                 );
                 return 64;
             }
@@ -365,6 +402,9 @@ mod harness {
             // Bounded, so a leaked sleeper cannot outlive the run for long.
             std::thread::sleep(Duration::from_secs(600));
             return 0;
+        }
+        if options.mode == "service" {
+            return service_host::run();
         }
 
         let Some(journal) = options.journal.clone() else {
@@ -377,6 +417,112 @@ mod harness {
             other => {
                 eprintln!("unknown mode {other}");
                 64
+            }
+        }
+    }
+
+    /// The throwaway service's body: report running, stop when told to.
+    ///
+    /// Raw SCM calls rather than `windows-service` (the plan for the real
+    /// R3 dispatcher), so the gate adds no dependency. The SCM runs
+    /// `service_main` on a thread of its own and `control` on the dispatcher
+    /// thread; they share only the status handle and the stop flag.
+    mod service_host {
+        use std::ffi::c_void;
+        use std::sync::atomic::{AtomicPtr, Ordering};
+        use std::sync::{Condvar, Mutex};
+        use std::time::Duration;
+
+        use windows::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
+        use windows::Win32::System::Services::{
+            RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE,
+            SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE,
+            SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
+            SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
+        };
+        use windows::core::{PWSTR, w};
+
+        static STATUS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+        static STOP_REQUESTED: Mutex<bool> = Mutex::new(false);
+        static STOP: Condvar = Condvar::new();
+
+        /// A leaked service (a gate killed before its cleanup) stops itself.
+        const MAX_LIFETIME: Duration = Duration::from_secs(900);
+
+        fn report(state: SERVICE_STATUS_CURRENT_STATE) {
+            let status = SERVICE_STATUS {
+                dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+                dwCurrentState: state,
+                dwControlsAccepted: if state == SERVICE_RUNNING {
+                    SERVICE_ACCEPT_STOP
+                } else {
+                    0
+                },
+                dwWaitHint: 5_000,
+                ..SERVICE_STATUS::default()
+            };
+            let handle = SERVICE_STATUS_HANDLE(STATUS.load(Ordering::Acquire));
+            // SAFETY: the handle came from RegisterServiceCtrlHandlerExW and
+            // is never closed; `status` is a valid SERVICE_STATUS.
+            let _ = unsafe { SetServiceStatus(handle, &raw const status) };
+        }
+
+        unsafe extern "system" fn control(
+            control: u32,
+            _event: u32,
+            _data: *mut c_void,
+            _context: *mut c_void,
+        ) -> u32 {
+            match control {
+                SERVICE_CONTROL_STOP => {
+                    report(SERVICE_STOP_PENDING);
+                    if let Ok(mut requested) = STOP_REQUESTED.lock() {
+                        *requested = true;
+                    }
+                    STOP.notify_all();
+                    NO_ERROR.0
+                }
+                SERVICE_CONTROL_INTERROGATE => NO_ERROR.0,
+                _ => ERROR_CALL_NOT_IMPLEMENTED.0,
+            }
+        }
+
+        unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
+            // The name is not checked for an own-process service.
+            // SAFETY: `control` matches LPHANDLER_FUNCTION_EX and lives for
+            // the whole process; no context pointer is used.
+            let Ok(handle) =
+                (unsafe { RegisterServiceCtrlHandlerExW(w!(""), Some(control), None) })
+            else {
+                return;
+            };
+            STATUS.store(handle.0, Ordering::Release);
+            report(SERVICE_RUNNING);
+
+            if let Ok(requested) = STOP_REQUESTED.lock() {
+                let _ = STOP.wait_timeout_while(requested, MAX_LIFETIME, |stop| !*stop);
+            }
+            report(SERVICE_STOPPED);
+        }
+
+        pub fn run() -> i32 {
+            // Ignored for an own-process service, but must not be null.
+            let mut name = [0_u16; 1];
+            let table = [
+                SERVICE_TABLE_ENTRYW {
+                    lpServiceName: PWSTR(name.as_mut_ptr()),
+                    lpServiceProc: Some(service_main),
+                },
+                SERVICE_TABLE_ENTRYW::default(),
+            ];
+            // SAFETY: a null-terminated table whose name buffer outlives the
+            // call, which returns only once the service has stopped.
+            match unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("not started by the SCM: {error}");
+                    71
+                }
             }
         }
     }
