@@ -152,16 +152,31 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 
 > **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
 > Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
-> `process_adapter.rs`, `win32_util.rs`. 50 tests in the crate, all green
-> locally with the hardening flags (135 in the workspace), clippy clean:
-> every C++ journal test plus the power, timer and process sections of
+> `process_adapter.rs`, `service_adapter.rs`, `privilege_adapter.rs`,
+> `win32_util.rs`. 61 tests in the crate, all green locally with the
+> hardening flags (146 in the workspace), clippy clean: every C++ journal
+> and service test plus the power, timer and process sections of
 > `test_adapters.cpp`, and an end-to-end tier where the core's
 > `Transaction` and `RecoveryManager` run on the real disk journal (a
 > session cut by a dead process is restored from disk alone and the next
 > start finds nothing to do). They change nothing on the machine: the
 > journal uses a temp directory, the power test re-applies the active
 > scheme, the timer tests release what they take, and priority tests act
-> on a child process they spawn and kill.
+> on a child process they spawn and kill. Service tests are read-only
+> against `EventLog`, as in C++.
+>
+> The mutating service tests sit behind `--features platform-tests` and
+> need an elevated shell: they create a throwaway demand-start service,
+> round-trip its start type, check that stopping a stopped service is a
+> no-op, and delete it. They compile and clippy-check, but **have not run
+> yet** (the development shell is not elevated); without elevation they
+> fail on their gate rather than pass vacuously. Stopping and starting a
+> real service process stays with the elevated crash tier on a VM.
+>
+> The service adapters use the `windows` crate's SCM bindings, not
+> `windows-service`: its `change_config` writes a whole configuration,
+> and the adapter must change the start type only (`SERVICE_NO_CHANGE`
+> elsewhere). `windows-service` remains the plan for the R3 dispatcher.
 >
 > Process identity is implemented in the adapter, with no core change:
 > the core still binds a bare PID, and `ProcessAdapter::capture` rewrites
@@ -199,11 +214,19 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 >   instead of touching an unknown process.
 > - Realtime is unreachable by name, by raw `after` value (C++ accepted any
 >   DWORD) and by a journal's `before`.
+> - The start-type adapter accepts only auto, demand and disabled (2, 3,
+>   4), for apply and for restore. C++ turned any value it could not read
+>   into `SERVICE_DISABLED`, so a malformed mutation disabled the service,
+>   and accepted boot/system start (driver-only) as well.
+> - A service stop or start that times out reports the state it was left
+>   in.
+> - Elevation is the core's `Privilege` port (`PrivilegeAdapter`) instead
+>   of a free function, and fails closed.
 >
-> **Next, in order:** `service_adapter`, `registry_adapter`,
-> `policy_loader`, the crash harness, then the ETW watcher and the
-> `%ProgramData%` ACL. `privilege_adapter` (token elevation) is not
-> started either.
+> **Next, in order:** `registry_adapter`, `policy_loader`, the crash
+> harness, then the ETW watcher and the `%ProgramData%` ACL. A first run
+> of `cargo test -p zerphyx-platform --features platform-tests` in an
+> elevated shell is still owed.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
