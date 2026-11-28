@@ -32,7 +32,15 @@ const ABOVE_NORMAL: u32 = 0x8000;
 const HIGH: u32 = 0x80;
 
 /// A long-lived, harmless child process, killed on drop.
-struct Victim(Child);
+///
+/// Its starting priority class is recorded rather than assumed. Windows
+/// hands an idle or below-normal class down to child processes, and the
+/// GitHub Actions runner runs the test binary below normal -- so the child
+/// starts at `0x4000`, not `NORMAL`. "Restored" means back to what it was.
+struct Victim {
+    child: Child,
+    start: u32,
+}
 
 impl Victim {
     fn spawn() -> Self {
@@ -42,16 +50,28 @@ impl Victim {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        Self(child)
+        let start = current_class(child.id());
+        // The tests apply HIGH and ABOVE_NORMAL. Starting at either would let
+        // a "restored" check pass without anything having changed.
+        assert!(
+            start != HIGH && start != ABOVE_NORMAL,
+            "child started at {start:#x}; the tests cannot tell a change from no change"
+        );
+        Self { child, start }
     }
 
     fn pid(&self) -> u32 {
-        self.0.id()
+        self.child.id()
+    }
+
+    /// The priority class the child had before any test touched it.
+    fn start_class(&self) -> u32 {
+        self.start
     }
 
     fn kill(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -136,7 +156,7 @@ fn capture_pins_the_full_identity() {
     assert!(identity.executable.eq_ignore_ascii_case("PING.EXE"));
     assert!(identity.created > 0);
     assert!(mutation.existed_before);
-    assert_eq!(mutation.before, MutationValue::Dword(NORMAL));
+    assert_eq!(mutation.before, MutationValue::Dword(victim.start_class()));
 
     // Capturing again is idempotent: the pinned target still names the same
     // process.
@@ -157,7 +177,7 @@ fn priority_is_applied_verified_and_restored() {
     assert_eq!(current_class(victim.pid()), ABOVE_NORMAL);
 
     assert!(adapter.revert(&mutation).success());
-    assert_eq!(current_class(victim.pid()), NORMAL);
+    assert_eq!(current_class(victim.pid()), victim.start_class());
 }
 
 #[test]
@@ -241,7 +261,7 @@ fn realtime_priority_is_not_reachable_through_the_adapter() {
     restore.before = MutationValue::Dword(0x100);
     assert!(!adapter.revert(&restore).success());
 
-    assert_eq!(current_class(victim.pid()), NORMAL);
+    assert_eq!(current_class(victim.pid()), victim.start_class());
 }
 
 #[test]
@@ -313,5 +333,5 @@ fn a_transaction_journals_the_identity_not_the_bare_pid() {
     let restored =
         Transaction::new(adapters, Box::new(journal), &log, &clock).revert_session(outcome.session);
     assert!(restored.success, "{:?}", restored.results);
-    assert_eq!(current_class(victim.pid()), NORMAL);
+    assert_eq!(current_class(victim.pid()), victim.start_class());
 }
