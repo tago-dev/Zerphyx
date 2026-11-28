@@ -30,6 +30,20 @@ pub fn io_error_text(error: &std::io::Error) -> String {
     }
 }
 
+/// Formats a `windows` crate error as `"Message (0xHHHHHHHH)"`, with the
+/// HRESULT the API failed with.
+#[must_use]
+pub fn windows_error_text(error: &windows::core::Error) -> String {
+    let message = error.message();
+    let message = message.trim_end_matches(['\r', '\n', ' ']);
+    let message = if message.is_empty() {
+        "unknown error"
+    } else {
+        message
+    };
+    format!("{message} (0x{:08X})", error.code().0.cast_unsigned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

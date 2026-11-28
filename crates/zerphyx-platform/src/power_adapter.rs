@@ -6,6 +6,7 @@
 //! `PowerGetActiveScheme` returns the GUID as a GUID.
 
 use std::ptr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
 use windows::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveScheme};
@@ -63,9 +64,25 @@ fn target_guid(mutation: &Mutation) -> Option<&str> {
     }
 }
 
+/// Serializes every call into the Power Management API.
+///
+/// powrprof reaches the Power service over RPC and binds lazily. When two
+/// threads make their first call at the same moment, one of them can fail
+/// with `RPC_S_INVALID_BINDING` (0x6A6) -- reproduced by the platform tests,
+/// which run in parallel threads, about one run in twenty. A service handling
+/// concurrent requests would hit the same race, and a spurious capture failure
+/// aborts an activation. The calls are rare and fast, so a lock costs nothing.
+static POWER_API: Mutex<()> = Mutex::new(());
+
+fn power_api() -> MutexGuard<'static, ()> {
+    // The guarded data is `()`, so a poisoned lock holds no broken state.
+    POWER_API.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl PowerAdapter {
     /// GUID of the active power scheme.
     pub fn active_scheme_guid() -> Result<String, String> {
+        let _serialized = power_api();
         let mut active: *mut GUID = ptr::null_mut();
         // SAFETY: `active` is a valid out-pointer. On success Windows stores a
         // LocalAlloc'd GUID in it, which is read once and freed below.
@@ -90,6 +107,7 @@ impl PowerAdapter {
     /// Makes `guid` the active power scheme.
     pub fn set_active_scheme(guid: &str) -> Result<(), String> {
         let parsed = parse_guid(guid).ok_or_else(|| format!("{guid:?} is not a scheme GUID"))?;
+        let _serialized = power_api();
         // SAFETY: `parsed` lives on the stack for the duration of the call.
         let status = unsafe { PowerSetActiveScheme(None, Some(&raw const parsed)) };
         if status == ERROR_SUCCESS {

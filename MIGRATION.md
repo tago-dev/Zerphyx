@@ -152,14 +152,23 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 
 > **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
 > Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
-> `win32_util.rs`. 33 new tests, all green locally with the hardening flags,
-> clippy clean: every C++ journal test plus the power and timer sections of
+> `process_adapter.rs`, `win32_util.rs`. 50 tests in the crate, all green
+> locally with the hardening flags (135 in the workspace), clippy clean:
+> every C++ journal test plus the power, timer and process sections of
 > `test_adapters.cpp`, and an end-to-end tier where the core's
 > `Transaction` and `RecoveryManager` run on the real disk journal (a
 > session cut by a dead process is restored from disk alone and the next
 > start finds nothing to do). They change nothing on the machine: the
 > journal uses a temp directory, the power test re-applies the active
-> scheme, the timer tests release what they take.
+> scheme, the timer tests release what they take, and priority tests act
+> on a child process they spawn and kill.
+>
+> Process identity is implemented in the adapter, with no core change:
+> the core still binds a bare PID, and `ProcessAdapter::capture` rewrites
+> the target to `"<pid>|<executable>|<creation FILETIME>"` before
+> `append_all` journals it. Apply, verify and revert open the process once,
+> check all three parts on that handle and act through it; a mismatch is
+> treated as "process gone" and nothing is touched.
 >
 > The crate is the only one that lifts `unsafe_code = "forbid"`; it copies
 > the workspace lint table (Cargo cannot override a single workspace lint)
@@ -177,10 +186,24 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > - `PowerAdapter::active_scheme_guid` / `set_active_scheme` return the
 >   Win32 error text instead of an empty string / `false`.
 > - `resume` flushes the truncation before reporting success.
+> - Power API calls are serialized by a process-wide lock: concurrent
+>   first calls into powrprof intermittently fail with
+>   `RPC_S_INVALID_BINDING` (reproduced by the parallel test runner).
+> - The process adapter accepts an empty target (no game running) in
+>   `capture` and `revert`. The transaction passes it through capture
+>   before skipping it at apply, so the C++ adapter's "invalid PID" failure
+>   would have aborted every activation made with no game open; the
+>   in-memory fakes hid it.
+> - A bare PID is refused by `apply` and `revert`: without the identity a
+>   reused PID cannot be told apart, so the rollback is reported incomplete
+>   instead of touching an unknown process.
+> - Realtime is unreachable by name, by raw `after` value (C++ accepted any
+>   DWORD) and by a journal's `before`.
 >
-> **Next, in order:** `process_adapter` (with PID + executable + creation
-> time identity), `service_adapter`, `registry_adapter`, `policy_loader`,
-> the crash harness, then the ETW watcher and the `%ProgramData%` ACL.
+> **Next, in order:** `service_adapter`, `registry_adapter`,
+> `policy_loader`, the crash harness, then the ETW watcher and the
+> `%ProgramData%` ACL. `privilege_adapter` (token elevation) is not
+> started either.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record

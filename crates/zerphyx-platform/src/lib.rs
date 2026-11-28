@@ -8,17 +8,19 @@
 //! On any OS other than Windows the crate is empty, so the workspace still
 //! builds and tests on the Linux portability job.
 //!
-//! Port status (MIGRATION.md, phase R2): the file journal and the power and
-//! timer adapters. Process, service and registry adapters, the policy loader,
-//! the ETW watcher and the `%ProgramData%` ACL follow.
+//! Port status (MIGRATION.md, phase R2): the file journal and the power,
+//! timer and process adapters. Service and registry adapters, the policy
+//! loader, the ETW watcher and the `%ProgramData%` ACL follow.
 
 #![cfg(windows)]
 
 pub mod file_journal;
 pub mod power_adapter;
+pub mod process_adapter;
 pub mod timer_adapter;
 pub mod win32_util;
 
 pub use file_journal::{FileJournal, default_journal_directory};
 pub use power_adapter::PowerAdapter;
+pub use process_adapter::{ProcessAdapter, ProcessIdentity, ProcessQuery};
 pub use timer_adapter::TimerAdapter;
