@@ -153,17 +153,19 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
 > Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
 > `process_adapter.rs`, `service_adapter.rs`, `privilege_adapter.rs`,
-> `win32_util.rs`. 61 tests in the crate, all green locally with the
-> hardening flags (146 in the workspace), clippy clean: every C++ journal
-> and service test plus the power, timer and process sections of
-> `test_adapters.cpp`, and an end-to-end tier where the core's
+> `registry_adapter.rs`, `win32_util.rs` -- every adapter. 75 tests in the
+> crate, all green locally with the hardening flags (160 in the
+> workspace), clippy clean: every C++ journal, service and adapter test
+> (`test_adapters.cpp` in full), and an end-to-end tier where the core's
 > `Transaction` and `RecoveryManager` run on the real disk journal (a
 > session cut by a dead process is restored from disk alone and the next
 > start finds nothing to do). They change nothing on the machine: the
 > journal uses a temp directory, the power test re-applies the active
 > scheme, the timer tests release what they take, and priority tests act
 > on a child process they spawn and kill. Service tests are read-only
-> against `EventLog`, as in C++.
+> against `EventLog`, as in C++. Registry tests write only under a
+> per-test `HKCU\Software\ZerphyxTest\<pid>-<n>` key (the C++ suite shared
+> one key, which the parallel Rust runner would race on), deleted after.
 >
 > The mutating service tests sit behind `--features platform-tests` and
 > need an elevated shell: they create a throwaway demand-start service,
@@ -222,10 +224,25 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 >   in.
 > - Elevation is the core's `Privilege` port (`PrivilegeAdapter`) instead
 >   of a free function, and fails closed.
+> - The registry adapter reads and writes only `REG_DWORD` and `REG_SZ`.
+>   C++ captured `REG_EXPAND_SZ` as a plain string and restored it as
+>   `REG_SZ`, silently changing the value's type on rollback; any other
+>   type is now a capture failure, which aborts before anything is written.
+> - Registry targets are parsed strictly: exactly one `|`, no empty or
+>   doubled key segments, no NUL, and no unexpanded `{adapter_guid}`
+>   placeholder (C++ would have created that key literally).
+> - `REG_SZ` data is read up to its first NUL whether or not it is
+>   terminated on disk, a `REG_DWORD` of the wrong size is refused, and a
+>   value that changes size during the read is retried.
 >
-> **Next, in order:** `registry_adapter`, `policy_loader`, the crash
-> harness, then the ETW watcher and the `%ProgramData%` ACL. A first run
-> of `cargo test -p zerphyx-platform --features platform-tests` in an
+> Known limitation, kept from C++: reverting a value whose key `apply`
+> had to create deletes the value but leaves the now-empty key. A
+> `Mutation` records whether the *value* existed, not the key; fixing it
+> needs a journal format change and is deferred.
+>
+> **Next, in order:** `policy_loader`, the crash harness (the R2 exit
+> gate), then the ETW watcher and the `%ProgramData%` ACL. A first run of
+> `cargo test -p zerphyx-platform --features platform-tests` in an
 > elevated shell is still owed.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,

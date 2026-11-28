@@ -9,8 +9,9 @@
 //! builds and tests on the Linux portability job.
 //!
 //! Port status (MIGRATION.md, phase R2): the file journal and the power,
-//! timer, process, service and privilege adapters. The registry adapter, the
-//! policy loader, the ETW watcher and the `%ProgramData%` ACL follow.
+//! timer, process, service, privilege and registry adapters. The policy
+//! loader, the crash harness, the ETW watcher and the `%ProgramData%` ACL
+//! follow.
 
 #![cfg(windows)]
 
@@ -18,6 +19,7 @@ pub mod file_journal;
 pub mod power_adapter;
 pub mod privilege_adapter;
 pub mod process_adapter;
+pub mod registry_adapter;
 pub mod service_adapter;
 pub mod timer_adapter;
 pub mod win32_util;
@@ -26,5 +28,6 @@ pub use file_journal::{FileJournal, default_journal_directory};
 pub use power_adapter::PowerAdapter;
 pub use privilege_adapter::PrivilegeAdapter;
 pub use process_adapter::{ProcessAdapter, ProcessIdentity, ProcessQuery};
+pub use registry_adapter::{Hive, RegistryAdapter, RegistryTarget};
 pub use service_adapter::{ServiceRunStateAdapter, ServiceStartTypeAdapter};
 pub use timer_adapter::TimerAdapter;
