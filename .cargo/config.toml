@@ -1,0 +1,9 @@
+# Hardening for every Windows binary -- see SECURITY.md, "Code Integrity".
+#
+# ASLR, high-entropy VA and DEP are already the default for the MSVC target.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "control-flow-guard",            # Control Flow Guard (/guard:cf)
+    "-C", "target-feature=+crt-static",    # no VC++ Redistributable needed
+    "-C", "link-arg=/CETCOMPAT",           # CET shadow stack compatible
+]

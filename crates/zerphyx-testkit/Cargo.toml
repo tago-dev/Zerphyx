@@ -1,0 +1,15 @@
+[package]
+name = "zerphyx-testkit"
+description = "In-memory fakes of every zerphyx-core port, with failure injection. Test-only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+zerphyx-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,8 @@
 # Estudo de migração do Zerphyx para Rust
 
-> Status: **estudo concluído e documentação convertida (Fase R0).
-> Nenhuma linha de Rust escrita ainda.** Próximo passo: Fase R1 (núcleo).
+> Status: **estudo concluído, documentação convertida (Fase R0) e núcleo em
+> Rust implementado (Fase R1, falta rodar a CI no Linux).
+> Próximo passo: Fase R2 (plataforma Win32).**
 > Data: novembro de 2026.
 
 ---

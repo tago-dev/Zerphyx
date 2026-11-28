@@ -17,7 +17,50 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # The portability proof.
+  # Rust v2 -- the port target. See MIGRATION.md, phase R1.
+  #
+  # rust-toolchain.toml pins the compiler; rustup on the runner installs it on
+  # first use, so no third-party toolchain action is needed.
+  # ---------------------------------------------------------------------------
+  rust-core-linux:
+    name: rust core (Linux) — portability proof
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: rustup show && cargo --version
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # zerphyx-core declares no dependencies, so it cannot call Win32; this
+      # build on Linux is what turns that claim into a fact.
+      - name: Test
+        run: cargo test --workspace --locked
+
+  rust-windows:
+    name: rust (Windows / MSVC, hardened)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: rustup show && cargo --version
+
+      # .cargo/config.toml applies Control Flow Guard, CET and a static CRT
+      # to every binary built here, including the test executables.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+  # ---------------------------------------------------------------------------
+  # The C++ portability proof (reference implementation, removed in R2).
   #
   # This job is not a nice-to-have. ARCHITECTURE.md claims zerphyx-core has no
   # platform dependency; building it on Linux, with a different compiler and a
@@ -194,6 +237,30 @@ jobs:
               exit 1
           fi
           echo "core links nothing"
+
+      # The Rust equivalent: zerphyx-core's [dependencies] table stays empty
+      # (dev-dependencies for tests are allowed), and it never contains unsafe.
+      - name: Rust core has no dependencies and no unsafe
+        run: |
+          cargo metadata --format-version 1 --no-deps > metadata.json
+          python - <<'EOF'
+          import json
+          import sys
+
+          packages = json.load(open("metadata.json"))["packages"]
+          core = next(p for p in packages if p["name"] == "zerphyx-core")
+          normal = [d["name"] for d in core["dependencies"] if d["kind"] is None]
+          if normal:
+              print(f"::error::zerphyx-core must have no dependencies, found {normal}")
+              sys.exit(1)
+          print("zerphyx-core has no dependencies")
+          EOF
+          # The compiler enforces the ban; this keeps anyone from removing it.
+          if ! grep -q '^#!\[forbid(unsafe_code)\]' crates/zerphyx-core/src/lib.rs; then
+              echo "::error::zerphyx-core must keep #![forbid(unsafe_code)] (see ARCHITECTURE.md)"
+              exit 1
+          fi
+          echo "zerphyx-core forbids unsafe"
 
       # docs/POLICY_AUDIT.md found four verified no-ops and one undocumented
       # tweak in v1. This keeps new tweaks from being added without a decision.
