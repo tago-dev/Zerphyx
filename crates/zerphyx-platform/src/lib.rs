@@ -19,6 +19,8 @@ pub mod policy_loader;
 pub use policy_loader::{PolicyError, load_policy, parse_policy};
 
 #[cfg(windows)]
+pub mod data_directory;
+#[cfg(windows)]
 pub mod file_journal;
 #[cfg(windows)]
 pub mod power_adapter;
@@ -37,6 +39,8 @@ pub mod timer_adapter;
 #[cfg(windows)]
 pub mod win32_util;
 
+#[cfg(windows)]
+pub use data_directory::{Owner, prepare_data_directory, secure_directory};
 #[cfg(windows)]
 pub use file_journal::{FileJournal, default_journal_directory};
 #[cfg(windows)]
