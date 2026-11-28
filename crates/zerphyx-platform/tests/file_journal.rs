@@ -216,14 +216,84 @@ fn resume_refuses_a_journal_that_is_missing_or_already_closed() {
     assert!(!journal.resume("never-existed").success());
     assert!(journal.current_path().is_none());
 
-    assert!(journal.begin("already-done", "standard").success());
-    assert!(journal.append_all(&sample_plan()).success());
-    assert!(journal.commit(SessionStatus::Committed).success());
+    // Every final status but Committed ends a session; reopening one would
+    // append to a finished history.
+    for status in [
+        SessionStatus::Restored,
+        SessionStatus::Recovered,
+        SessionStatus::Failed,
+    ] {
+        let id = format!("already-done-{status}");
+        assert!(journal.begin(&id, "standard").success());
+        assert!(journal.append_all(&sample_plan()).success());
+        assert!(journal.commit(status).success());
 
-    // Reopening a committed session would append a second commit record to a
-    // finished history.
-    let mut reopener = FileJournal::new(scratch.path());
-    assert!(!reopener.resume("already-done").success());
+        let mut reopener = FileJournal::new(scratch.path());
+        let refused = reopener.resume(&id);
+        assert!(!refused.success(), "{status} reopened");
+        assert!(refused.message().contains("closed"), "{refused}");
+    }
+}
+
+#[test]
+fn an_active_session_is_listed_and_can_be_closed_out() {
+    let scratch = ScratchDir::new();
+    {
+        let mut journal = FileJournal::new(scratch.path());
+        assert!(journal.begin("active", "ultra").success());
+        assert!(journal.append_all(&sample_plan()).success());
+        assert!(journal.mark(0, MutationStatus::Applied).success());
+        assert!(journal.mark(1, MutationStatus::Applied).success());
+        assert!(journal.commit(SessionStatus::Committed).success());
+
+        assert!(journal.begin("finished", "standard").success());
+        assert!(journal.commit(SessionStatus::Restored).success());
+        assert!(journal.begin("crashed", "standard").success());
+    }
+
+    // A restarted service sees one active session -- not the finished one,
+    // not the crashed one (that is `load_incomplete`'s).
+    let mut restarted = FileJournal::new(scratch.path());
+    let active = restarted.load_active();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, "active");
+    assert_eq!(active[0].profile_name, "ultra");
+    assert_eq!(active[0].status, SessionStatus::Committed);
+    assert_eq!(active[0].applied_count(), 2);
+    assert_eq!(restarted.load_incomplete().len(), 1);
+
+    // Turning it off: reopen, mark, close as Restored. The later commit
+    // record wins, so the session is no longer active.
+    assert!(restarted.resume("active").success());
+    assert!(restarted.mark(1, MutationStatus::Reverted).success());
+    assert!(restarted.mark(0, MutationStatus::Reverted).success());
+    assert!(restarted.commit(SessionStatus::Restored).success());
+    assert!(FileJournal::new(scratch.path()).load_active().is_empty());
+
+    let path = scratch.path().join("active.zjl");
+    let decoded = JournalCodec::decode(&fs::read(path).unwrap());
+    assert!(!decoded.truncated, "{}", decoded.truncation_reason);
+    assert_eq!(decoded.final_status, SessionStatus::Restored);
+}
+
+#[test]
+fn a_rollback_that_died_half_way_is_still_active() {
+    // Reopened and partly reverted, then the process died before its own
+    // commit record: the session must still be found, or the half-reverted
+    // machine would never be finished at the next start.
+    let scratch = ScratchDir::new();
+    {
+        let mut journal = FileJournal::new(scratch.path());
+        assert!(journal.begin("half", "standard").success());
+        assert!(journal.append_all(&sample_plan()).success());
+        assert!(journal.mark(0, MutationStatus::Applied).success());
+        assert!(journal.commit(SessionStatus::Committed).success());
+        assert!(journal.resume("half").success());
+        assert!(journal.mark(0, MutationStatus::Reverted).success());
+    }
+    let active = FileJournal::new(scratch.path()).load_active();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].mutations[0].status, MutationStatus::Reverted);
 }
 
 #[test]

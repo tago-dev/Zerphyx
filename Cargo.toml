@@ -6,6 +6,7 @@ members = [
     "crates/zerphyx-ipc",
     "crates/zerphyx-platform",
     "crates/zerphyx-testkit",
+    "crates/zerphyxd",
 ]
 
 [workspace.package]

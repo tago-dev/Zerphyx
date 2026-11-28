@@ -414,7 +414,8 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 - `zerphyx_platform::pipe_server`: explicit DACL, first instance,
   `GetNamedPipeClientProcessId` (done); `WinVerifyTrust` chain
   verification and the client's check of the server (open)
-- `zerphyxd`: `windows-service` dispatcher, session host, recovery on start
+- `zerphyxd`: session host, recovery on start, the gate, the pipe loop
+  (done, `--console`); the SCM dispatcher (open)
 - `zerphyx-cli`: exercises the full command set with no UI
 
 > **Status.** Protocol done (`crates/zerphyx-ipc`, no Win32, tested on
@@ -463,14 +464,47 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 > stopped would answer clients (needs Win32, so outside `zerphyx-ipc`);
 > and `WinVerifyTrust` on the client, which needs the certificate.
 >
-> Next: `zerphyxd` (dispatcher, session host, recovery on start, the
-> Hello and authorization checks), then `zerphyx-cli`.
+> **`zerphyxd` host done, console mode.** `crates/zerphyxd`:
+>
+> - `host` -- requests onto the use cases, the active session, the
+>   selected profile. Start-up undoes crashed transactions, then ends
+>   sessions still active (decision below), both under the policy guard,
+>   before the pipe is opened. Portable; tested on fakes.
+> - `connection` -- per connection: `Hello` first with this protocol
+>   version, else the connection closes; mutating requests need a caller
+>   in a session other than 0 (read with `ProcessIdToSessionId`).
+> - `server` -- the host on one thread (its adapters are not `Send`), a
+>   reader and a writer thread per client. Responses and events share the
+>   writer's bounded queue, so frames never interleave and a client that
+>   stops reading is dropped, not waited on. `GetStatus` is answered from a
+>   snapshot (`Busy` while a change runs); a second change is refused with
+>   `Busy`, not queued.
+> - `main` -- `zerphyxd --console [--policy] [--journal] [--pipe]`, real
+>   adapters, refuses to run unelevated. An end-to-end test runs the real
+>   binary on the elevated CI runner: a client turns `standard` on and off
+>   (the power scheme moves and comes back), then the service is killed
+>   with `standard` on and the next start restores the scheme.
+>
+> Changes in core and platform that came with it: `Journal::load_active`
+> lists sessions whose last commit record is `Committed`, and `resume`
+> now reopens those as well as crashed ones (anything closed as
+> `Restored`, `Recovered` or `Failed` stays closed). Deactivating needed
+> this even within one process: the commit that ends an activation closes
+> the journal, so the rollback had nowhere to write -- the fake journal
+> hid that. `GameProfile::ultra` and `built_in` port v1's `ultra`;
+> `custom` waits for a settings store. The selected profile is kept in
+> memory only. `GetJournalHistory` answers "not available yet".
+>
+> Next: run under the SCM (dispatcher, install for tests), then
+> `zerphyx-cli` and the exit criterion.
 
 By the end of this phase the product is functionally complete and testable
 headless. Everything after is presentation.
 
-Decide before this phase ends: what happens to an active session across a
-reboot (services and registry values persist; priority and timer do not).
+**Decided (2026-11-28): an optimization never outlives the service.** A
+session the journal still holds as active when `zerphyxd` starts -- after
+a reboot or a service restart -- is rolled back before the pipe opens, as
+v1 did. Each boot starts from the pre-state; the user activates again.
 
 Obtaining the code-signing certificate should start **here** at the latest —
 client verification cannot be tested without it.

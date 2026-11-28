@@ -565,6 +565,18 @@ impl<'a> Transaction<'a> {
         self.revert_session_inner(session, Some(permit), SessionStatus::Recovered)
     }
 
+    /// Ending an active session found in a journal at start: like
+    /// [`revert_session`](Self::revert_session) -- a deliberate restore that
+    /// closes as `Restored` -- but, since the session came from disk rather
+    /// than from this process, every mutation must pass `permit` first.
+    pub fn restore_session_guarded(
+        &mut self,
+        session: OptimizationSession,
+        permit: RevertPermit<'_>,
+    ) -> TransactionOutcome {
+        self.revert_session_inner(session, Some(permit), SessionStatus::Restored)
+    }
+
     fn revert_session_inner(
         &mut self,
         session: OptimizationSession,
