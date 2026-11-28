@@ -171,9 +171,11 @@ zerphyx/
 │   │
 │   ├── zerphyxd/                     # zerphyxd.exe
 │   │   └── src/
-│   │       ├── main.rs               # define_windows_service!, dispatcher entry
-│   │       ├── dispatcher.rs         # command → use case
-│   │       └── session_host.rs       # owns the live OptimizationSession
+│   │       ├── main.rs               # --console today; SCM dispatcher next
+│   │       ├── host.rs               # request → use case, start-up recovery, active session
+│   │       ├── connection.rs         # per-connection gate: Hello, interactive caller
+│   │       ├── server.rs             # pipe loop: host thread, reader/writer per client
+│   │       └── wire.rs               # domain → protocol types
 │   │
 │   ├── zerphyx-ui/                   # Zerphyx.exe
 │   │   ├── ui/
@@ -461,7 +463,14 @@ On service start, `RecoveryManager`:
 4. Reopens the journal (`resume`) and reverts, in reverse order, every
    mutation that may be live
 5. Marks the journal `crashed → recovered` with a commit record
-6. Emits `RecoveryCompleted` to any connected client
+6. Then ends every session the journal still holds as active (last commit
+   record `Committed`): same guard, same `resume`, closed as `Restored`.
+   An optimization never outlives the service — after a reboot or a
+   service restart the machine starts from its pre-state, as in v1
+   (decided in R3). A deactivation that died half-way is still `Committed`
+   on disk, so it is finished here too.
+7. Only then opens the pipe, so no client can ask for anything while a
+   crashed or left-over transaction may still be on the machine
 
 Step 3 is defense in depth. The directory ACL already prevents a user process
 from writing a journal, but recovery runs as LocalSystem and writes `HKLM`:

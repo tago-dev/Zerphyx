@@ -18,7 +18,7 @@ pub mod services;
 pub use app::recovery_manager::{RecoveryManager, RecoveryReport, TargetGuard};
 pub use app::use_cases::{ActivateCompetitiveMode, AnalyzeEnvironment, RestoreSystem};
 pub use domain::action_result::ActionResult;
-pub use domain::game_profile::GameProfile;
+pub use domain::game_profile::{BUILT_IN_PROFILES, GameProfile};
 pub use domain::mutation::{Mutation, MutationKind, MutationStatus, MutationValue};
 pub use domain::optimization_session::{OptimizationSession, SessionStatus};
 pub use domain::policy_table::{

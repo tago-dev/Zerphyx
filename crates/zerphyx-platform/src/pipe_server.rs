@@ -46,6 +46,7 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -292,7 +293,11 @@ impl PipeListener {
         // always held by a waiting instance of ours.
         let next = create_instance(&self.name, &self.security, false)?;
         let handle = std::mem::replace(&mut self.waiting, next);
-        Ok(PipeConnection { handle, client_pid })
+        Ok(PipeConnection {
+            handle,
+            client_pid,
+            client_session: session_of(client_pid),
+        })
     }
 
     /// The DACL actually on the pipe, as SDDL, read back from the kernel.
@@ -342,6 +347,17 @@ impl PipeListener {
 pub struct PipeConnection {
     handle: Owned,
     client_pid: u32,
+    client_session: Option<u32>,
+}
+
+/// The Terminal Services session `pid` runs in; `None` if it cannot be read
+/// (the process may already be gone).
+fn session_of(pid: u32) -> Option<u32> {
+    let mut session = 0_u32;
+    // SAFETY: plain value and a valid out-pointer.
+    unsafe { ProcessIdToSessionId(pid, &raw mut session) }
+        .ok()
+        .map(|()| session)
 }
 
 impl PipeConnection {
@@ -349,6 +365,13 @@ impl PipeConnection {
     #[must_use]
     pub const fn client_pid(&self) -> u32 {
         self.client_pid
+    }
+
+    /// The client's session, read when it connected. Session 0 is where
+    /// services run; an interactive user is never there.
+    #[must_use]
+    pub const fn client_session(&self) -> Option<u32> {
+        self.client_session
     }
 
     /// Aborts any read or write in progress on this connection, from any

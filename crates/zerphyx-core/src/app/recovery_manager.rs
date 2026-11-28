@@ -66,6 +66,52 @@ impl<'a> RecoveryManager<'a> {
         Self { guard, log }
     }
 
+    /// Ends every session the journal still holds as active (MIGRATION.md,
+    /// R3: an optimization never outlives the service). Run at service start,
+    /// after [`recover_if_needed`](Self::recover_if_needed).
+    ///
+    /// After a reboot, services and registry values are still changed while
+    /// priority and timer are gone; after a service restart, all of it may
+    /// still be in place. Either way the machine goes back to its pre-state,
+    /// as v1 did. Each mutation passes the guard first: the session comes
+    /// from a file, not from this process.
+    pub fn end_active_sessions(&self, transaction: &mut Transaction<'_>) -> RecoveryReport {
+        let mut report = RecoveryReport::default();
+        let active = transaction.journal_mut().load_active();
+        report.sessions_found = active.len();
+
+        for session in active {
+            let resumed = transaction.journal_mut().resume(&session.id);
+            if !resumed.success() {
+                report.sessions_failed += 1;
+                report.results.push(resumed);
+                report.results.push(ActionResult::fail(
+                    "end_active_session",
+                    format!(
+                        "Could not reopen active session {}; it is left for the next start",
+                        session.id
+                    ),
+                ));
+                continue;
+            }
+
+            self.log.warning(&format!(
+                "Session {} (profile {}) was still active at start; restoring",
+                session.id, session.profile_name
+            ));
+            let guard = self.guard;
+            let mut outcome =
+                transaction.restore_session_guarded(session, &|mutation| guard.permits(mutation));
+            report.results.append(&mut outcome.results);
+            if outcome.success {
+                report.sessions_recovered += 1;
+            } else {
+                report.sessions_failed += 1;
+            }
+        }
+        report
+    }
+
     pub fn recover_if_needed(&self, transaction: &mut Transaction<'_>) -> RecoveryReport {
         let mut report = RecoveryReport::default();
 

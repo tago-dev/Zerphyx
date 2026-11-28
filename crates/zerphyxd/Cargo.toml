@@ -1,0 +1,30 @@
+[package]
+name = "zerphyxd"
+description = "The Zerphyx service: hosts transactions and recovery, serves the pipe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The host (requests -> use cases), the connection gate and the wire mapping
+# are portable and tested on Linux too; only the pipe loop and `main` need
+# Windows.
+[dependencies]
+zerphyx-core.workspace = true
+zerphyx-ipc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+zerphyx-platform.workspace = true
+
+[dev-dependencies]
+zerphyx-testkit.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Runs the real binary with the real adapters: changes the power scheme and
+# needs an elevated shell. CI runs it on its disposable runner.
+platform-tests = []

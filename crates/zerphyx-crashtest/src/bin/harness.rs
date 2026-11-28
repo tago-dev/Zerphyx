@@ -134,6 +134,10 @@ mod harness {
         fn load_incomplete(&mut self) -> Vec<OptimizationSession> {
             self.inner.load_incomplete()
         }
+
+        fn load_active(&mut self) -> Vec<OptimizationSession> {
+            self.inner.load_active()
+        }
     }
 
     struct CrashingAdapter {

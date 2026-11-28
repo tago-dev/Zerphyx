@@ -80,6 +80,13 @@ jobs:
       - name: Crash gate with a real service (elevated, mutating)
         run: cargo test -p zerphyx-crashtest --features platform-tests --locked
 
+      # The real zerphyxd --console with the real adapters: a client turns
+      # `standard` on and off through the pipe, then the service is killed
+      # with it on and the next start must undo it (R3: an optimization
+      # never outlives the service). Changes the power scheme.
+      - name: zerphyxd end to end (elevated, mutating)
+        run: cargo test -p zerphyxd --features platform-tests --test console --locked
+
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).
   #
