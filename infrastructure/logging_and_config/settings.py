@@ -2,7 +2,7 @@
 
 A tabela de politica (tweaks, servicos, jogos) NAO mora mais aqui: ela
 e carregada de `policy/policy.toml` pelo `policy_loader`, para que v1
-(Python) e v2 (C++) consumam exatamente a mesma fonte. Ver MIGRATION.md
+(Python) e v2 (Rust) consumam exatamente a mesma fonte. Ver MIGRATION.md
 Fase 0.
 
 Os nomes publicos deste modulo sao preservados por compatibilidade —

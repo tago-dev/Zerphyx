@@ -2,7 +2,7 @@
 
 O dominio define a *forma* da politica; quem a carrega de `policy.toml`
 e a infraestrutura (`infrastructure.logging_and_config.policy_loader`).
-Essa separacao e o que permite que v1 (Python) e v2 (C++) consumam
+Essa separacao e o que permite que v1 (Python) e v2 (Rust) consumam
 exatamente a mesma tabela sem divergir — ver MIGRATION.md, Fase 0.
 
 Nao existe `PolicyTable` default. Um validador de seguranca construido

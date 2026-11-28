@@ -4,7 +4,7 @@ O dominio nao conhece `logging`, arquivos ou Event Log — apenas este
 contrato. A implementacao concreta vive em
 `infrastructure.logging_and_config.logger`.
 
-Na v2 em C++ isto vira `zerphyx::core::ports::ILogSink`.
+Na v2 (Rust) isto e o trait `zerphyx_core::LogSink`.
 """
 
 from typing import Protocol

@@ -131,7 +131,7 @@ Zerphyx is being rewritten in Rust. This README describes the target (v2).
 | Version | Language | Status |
 |---|---|---|
 | v1 | Python / PyQt6 | Shipping today |
-| v2 (first attempt) | C++20 | Core, journal and Win32 adapters done; being ported to Rust |
+| v2 (first attempt) | C++20 | Ported to Rust and removed (git tag `cpp-reference`) |
 | v2 | Rust | In progress --- see `MIGRATION.md` |
 
 ---

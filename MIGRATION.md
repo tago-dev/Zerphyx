@@ -10,7 +10,7 @@ The repository holds two implementations at different stages:
 | Code | LOC | Status | Fate |
 |---|---|---|---|
 | v1 — Python / PyQt6 (`domain/`, `application/`, `infrastructure/`, `ui/`) | ≈ 6,000 + 2,400 tests | **Shipping today** | Stays shippable until cutover; behavioral reference for what the user sees |
-| v2 — C++20 (`src/core`, `src/platform`, `tests/*.cpp`) | ≈ 4,400 + 3,200 tests | Phases 0–1 done, phase 2 mostly done | Reference for **design and tests**; ported to Rust, then removed |
+| v2 — C++20 (`src/core`, `src/platform`, `tests/*.cpp`) | ≈ 4,400 + 3,200 tests | Phases 0–1 done, phase 2 mostly done | Ported to Rust and **removed** in R2; kept at git tag `cpp-reference` |
 | `policy/policy.toml` | — | Canonical | Consumed by v1 and by Rust, unchanged |
 
 The decision recorded here: **port the v2 design, not the v1 code.** v1 has
@@ -27,9 +27,10 @@ Not a big bang. Order is by *risk* — the riskiest, least reversible part
 (the transactional engine) is built and proven first, against fakes, before a
 single Win32 call is written.
 
-v1 stays runnable and shippable until phase R5 completes. The C++ tree stays
-in the repository, built and tested in CI, until the Rust tier that replaces
-it is green; then it is deleted in a single change per tier.
+v1 stays runnable and shippable until phase R5 completes. The C++ tree stayed
+in the repository, built and tested in CI, until the Rust tiers that replace
+it were green; it was then deleted in one change during R2 (git tag
+`cpp-reference` keeps it).
 
 ## Decisions
 
@@ -102,9 +103,9 @@ Pure Rust. **No Win32. No UI. No I/O.**
 >
 > **Still open:** the Linux CI job has not run yet (no Linux toolchain on the
 > development machine); `deny.toml` and the `cargo deny` job are not added
-> (`cargo-deny` is not installed locally); the C++ ↔ Rust journal
-> cross-decode was not run (the C++ tree is not built locally). The header
-> layout and offsets the C++ tests rely on are asserted instead.
+> (`cargo-deny` is not installed locally). The C++ ↔ Rust journal
+> cross-check was done in R2, before the C++ tree was removed: see
+> `crates/zerphyx-core/tests/cpp_journals.rs`.
 >
 > Deliberate differences from the C++ core, each covered by a test:
 >
@@ -140,9 +141,9 @@ A useful cross-check during this phase: a journal written by the C++ codec
 decodes identically in Rust, and vice versa.
 
 **Exit:** the Rust unit suite covers everything the C++ unit suite covers and
-is green on Windows and Linux. The C++ core is **not** removed yet: the C++
-platform adapters and crash harness link against it and remain the
-reference for R2. The whole C++ tree is removed at the end of R2.
+is green on Windows and Linux. The C++ core was **not** removed in R1: the
+C++ platform adapters and crash harness linked against it and stayed the
+reference for R2. The whole C++ tree was removed during R2 (see below).
 
 ---
 
@@ -283,6 +284,22 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > (`is_applied` instead of `may_be_live`) fails at boundary 6, the window
 > where the C++ gate first found that defect.
 >
+> **C++ tree removed.** Before deleting it, the C++ tree was built one last
+> time with MSVC and its whole suite passed (98/98: 61 unit, 36 platform,
+> the crash gate). Then the R1 journal cross-check was done: the C++ codec
+> wrote five journals (committed, crashed, recovered, torn, empty --
+> every mutation kind, every value tag, absent vs empty, non-ASCII text, a
+> negative timestamp, `u32::MAX`, a sequence continued after resume).
+> Rust decodes each exactly as the C++ decoder rendered it, Rust re-encodes
+> each byte for byte, and the C++ decoder read the Rust-written files
+> identically. The files and the C++ renderings are kept as golden
+> fixtures (`crates/zerphyx-core/tests/cpp_journals.rs`), so the format
+> stays pinned without the C++ code. `src/`, `tests/*.cpp`, the CMake
+> files and the two C++ CI jobs (plus the two C++ architecture steps)
+> were then removed; the last commit containing them is tagged
+> `cpp-reference`. Comments in the Rust tests that say "port of
+> `tests/...cpp`" refer to that tag.
+>
 > **What keeps R2 open:**
 >
 > - **Services are not in the gate.** Stopping, starting and reconfiguring
@@ -292,8 +309,6 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > - The elevated `platform-tests` run of the service adapter tests has
 >   not happened yet.
 > - The ETW watcher and the `%ProgramData%` ACL.
-> - Removing the C++ tree, which the exit criterion makes the last step
->   of R2 -- a decision to take once the items above are settled.
 > - The Linux CI job has not run since the crate became partly portable.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
@@ -316,7 +331,8 @@ a VM snapshot (port of `tests/platform/*.cpp`).
 **Exit criterion — this is the gate for the whole rewrite:**
 terminate the harness at every mutation boundary; on restart, recovery
 restores state bit-identical to pre-transaction. Automated, every boundary,
-every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely.
+every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
+(done: tag `cpp-reference`).
 
 ---
 
@@ -384,7 +400,7 @@ not reversible and is not a `Mutation`.
 | **Slint licensing.** The royalty-free desktop license requires visible attribution; the alternatives are GPLv3 or a paid license. | Legal blocker on a commercial release if missed | Attribution in the About view from the first UI commit. Re-check the license terms before R5. |
 | **Code-signing certificate.** Client verification depends on it. EV cert ≈ $300–600/yr with identity validation that can take weeks. | Blocks R3 testing and R5 entirely | Start acquisition during R1. |
 | **ETW provider contention.** Another consumer can hold the kernel process provider. | Game detection silently stops | Keep a polling fallback behind the same trait. |
-| **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, cross-decoding journals between C++ and Rust while both exist. |
+| **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, C++-written journals kept as golden files the Rust codec must decode and reproduce byte for byte. |
 | **Porting C++ "by feel".** Lessons encoded in C++ comments and tests get lost. | Reintroduced defects (endless recovery replay, optimistic recovery) | Each C++ test is ported before its code is deleted; deletions happen per tier, only after the Rust tier is green. |
 | **`unsafe` creep.** Win32 calls spread outside the platform crate. | Memory-safety guarantees lost where they matter most | `unsafe_code = "forbid"` in every other crate; every `unsafe` block carries a `// SAFETY:` comment, enforced by clippy. |
 | **Scope creep in R4.** "While we're rewriting the UI, let's redesign it." | Weeks lost, parity never reached | R4 is a **1:1 port**. Redesign is a separate milestone after cutover. |

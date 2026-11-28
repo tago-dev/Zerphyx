@@ -3,7 +3,7 @@
 #==============================================================================
 # Fonte unica de verdade para tweaks, servicos e deteccao de jogos.
 # Consumida pela v1 (Python, via tomllib) e pela v2 (Rust, via os crates
-# serde + toml). Durante o port, tambem pela implementacao C++ de referencia.
+# serde + toml).
 #
 # Ver MIGRATION.md Fase 0: divergir esta tabela entre as duas
 # implementacoes seria invisivel e perigoso.

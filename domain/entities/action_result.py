@@ -5,7 +5,7 @@ e o valor de retorno de praticamente toda operacao do sistema — se
 morasse em `infrastructure`, todo port do dominio dependeria da infra
 (era o caso ate a Fase 0 da migracao).
 
-Na v2 em C++ este tipo vira `zerphyx::core::domain::ActionResult`.
+Na v2 (Rust) este tipo e `zerphyx_core::ActionResult`.
 """
 
 from dataclasses import dataclass

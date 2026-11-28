@@ -4,8 +4,8 @@ Ate a Fase 0 a regra "Domain nao depende de Infrastructure" existia
 apenas no ARCHITECTURE.md — e estava violada em 14 lugares. Este teste
 existe para que ela nao possa regredir em silencio.
 
-Na v2 em C++ este papel e cumprido pelo build graph: `zerphyx-core` e
-compilado sem o SDK do Win32 no include path, entao a violacao vira erro
+Na v2 (Rust) este papel e cumprido pelo grafo de crates: `zerphyx-core`
+nao declara nenhuma dependencia, entao a violacao vira erro
 de compilacao. Em Python o equivalente mais proximo e analise de AST.
 """
 
