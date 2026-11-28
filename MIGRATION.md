@@ -146,16 +146,48 @@ reference for R2. The whole C++ tree is removed at the end of R2.
 
 ---
 
-## Phase R2 — Journal + platform
+## Phase R2 — Journal + platform (in progress)
 
 Real disk, real Win32, built on the `windows` and `windows-service` crates.
+
+> **Status (November 2026):** `zerphyx-platform` created (`windows` 0.62).
+> Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
+> `win32_util.rs`. 33 new tests, all green locally with the hardening flags,
+> clippy clean: every C++ journal test plus the power and timer sections of
+> `test_adapters.cpp`, and an end-to-end tier where the core's
+> `Transaction` and `RecoveryManager` run on the real disk journal (a
+> session cut by a dead process is restored from disk alone and the next
+> start finds nothing to do). They change nothing on the machine: the
+> journal uses a temp directory, the power test re-applies the active
+> scheme, the timer tests release what they take.
+>
+> The crate is the only one that lifts `unsafe_code = "forbid"`; it copies
+> the workspace lint table (Cargo cannot override a single workspace lint)
+> and adds `clippy::undocumented_unsafe_blocks = "deny"` and
+> `unsafe_op_in_unsafe_fn = "deny"`. On non-Windows targets it compiles to
+> an empty crate, so the Linux job still runs `cargo test --workspace`.
+>
+> Deliberate differences from the C++ platform layer:
+>
+> - The timer adapter keeps the C++ choice of `timeBeginPeriod` /
+>   `timeEndPeriod` over the undocumented `NtSetTimerResolution` that an
+>   earlier draft of this plan named (see the module comment and `docs/POLICY_AUDIT.md`).
+> - Applying a timer period while one is already held releases the older
+>   request; C++ leaked it until the process exited.
+> - `PowerAdapter::active_scheme_guid` / `set_active_scheme` return the
+>   Win32 error text instead of an empty string / `false`.
+> - `resume` flushes the truncation before reporting success.
+>
+> **Next, in order:** `process_adapter` (with PID + executable + creation
+> time identity), `service_adapter`, `registry_adapter`, `policy_loader`,
+> the crash harness, then the ETW watcher and the `%ProgramData%` ACL.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
   on `resume`
 - Adapters in order of blast radius, safest first:
   1. `power_adapter` — `PowerGetActiveScheme` / `PowerSetActiveScheme`
-  2. `timer_adapter` — `NtSetTimerResolution`
+  2. `timer_adapter` — `timeBeginPeriod` / `timeEndPeriod` (documented; not `NtSetTimerResolution`)
   3. `process_adapter` — `SetPriorityClass`, process identity check on revert
   4. `service_adapter` — SCM, no `sc.exe`
   5. `registry_adapter` — last; the only one that writes HKLM

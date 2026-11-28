@@ -149,7 +149,7 @@ zerphyx/
 │   │       ├── process_adapter.rs    # SetPriorityClass, Toolhelp enumeration
 │   │       ├── registry_adapter.rs   # RegSetValueExW + capture
 │   │       ├── service_adapter.rs    # SCM via windows-service
-│   │       ├── timer_adapter.rs      # NtSetTimerResolution
+│   │       ├── timer_adapter.rs      # timeBeginPeriod (process-scoped, documented)
 │   │       ├── privilege_adapter.rs  # token inspection
 │   │       ├── etw_process_watcher.rs# replaces the WMI watcher
 │   │       ├── file_journal.rs       # write-ahead log on disk
@@ -253,7 +253,7 @@ Notable upgrades over v1:
 | `subprocess.run(["sc", ...])` + matching English text in localized output | Service Control Manager API — locale-independent |
 | WMI `__InstanceOperationEvent WITHIN 1` (≤1s latency, WMI provider CPU cost) | ETW `Microsoft-Windows-Kernel-Process`, events 1/2 (sub-ms, near-zero cost) |
 | `winreg` with in-memory backup dict | `RegSetValueExW` with pre-state written to the journal first |
-| `timeBeginPeriod` | `NtSetTimerResolution` with the actual achieved resolution reported back |
+| `timeBeginPeriod` in the UI process | `timeBeginPeriod` in the service, held and released by a journaled `Mutation` (`NtSetTimerResolution` is undocumented, so it is not used) |
 
 Every Win32 handle is wrapped in a type that implements `Drop`; no raw
 `HANDLE` or `HKEY` leaves this crate.
