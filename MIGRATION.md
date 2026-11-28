@@ -87,9 +87,41 @@ architecture:
 
 ---
 
-## Phase R1 — Workspace + core + testkit
+## Phase R1 — Workspace + core + testkit (in progress)
 
 Pure Rust. **No Win32. No UI. No I/O.**
+
+> **Status (November 2026):** core and testkit implemented. 85 tests green
+> locally on Windows with the hardening flags (`cargo test --workspace`),
+> `cargo fmt --check` and `cargo clippy --all-targets -D warnings` clean.
+> Every C++ unit test is ported (61 test cases → 65 Rust tests, as some C++
+> `SECTION`s became separate tests), plus 20 new ones: the recovery policy
+> guard, `can_produce`, the compiled-in protected set and its agreement with
+> `policy.toml`, rollback journal failures being logged, and 3 `proptest`
+> properties for the codec.
+>
+> **Still open:** the Linux CI job has not run yet (no Linux toolchain on the
+> development machine); `deny.toml` and the `cargo deny` job are not added
+> (`cargo-deny` is not installed locally); the C++ ↔ Rust journal
+> cross-decode was not run (the C++ tree is not built locally). The header
+> layout and offsets the C++ tests rely on are asserted instead.
+>
+> Deliberate differences from the C++ core, each covered by a test:
+>
+> - Recovery reverts only targets the policy can produce
+>   (`PolicyEngine::can_produce`), and activation refuses to apply anything
+>   recovery would refuse to revert.
+> - The compiled-in `PROTECTED_SERVICES` are always part of the critical set,
+>   whatever the policy file says.
+> - The codec rejects an unknown value tag (C++ read it as `Absent`, turning
+>   "restore" into "delete") and non-UTF-8 strings.
+> - Journal writes that C++ discarded during rollback are logged.
+> - A complete recovery closes the journal as `Recovered` (C++: `Restored`),
+>   and a session only counts as recovered if that commit succeeds.
+> - Game-name lookup is case-insensitive, as in v1.
+>
+> Not in R1 (needs the platform layer, R2): process identity in
+> `ProcessPriority` targets (PID + executable + creation time).
 
 - Cargo workspace, `rust-toolchain.toml`, workspace lints, `.cargo/config.toml`
   hardening flags, `deny.toml`
@@ -100,16 +132,17 @@ Pure Rust. **No Win32. No UI. No I/O.**
   journal that can be told to fail at record *N*
 - Port every Catch2 test in `tests/unit/` to `#[test]`; add `proptest` for the
   codec
-- CI: new jobs `core-linux` and `core-windows` running `cargo test -p zerphyx-core`,
-  plus `fmt`, `clippy`, `deny`, and a check that `zerphyx-core` has an empty
-  `[dependencies]` table
+- CI: new jobs `rust-core-linux` and `rust-windows` running `fmt`, `clippy`
+  and `cargo test`, `deny`, and a check that `zerphyx-core` has an empty
+  `[dependencies]` table and keeps `#![forbid(unsafe_code)]`
 
 A useful cross-check during this phase: a journal written by the C++ codec
 decodes identically in Rust, and vice versa.
 
 **Exit:** the Rust unit suite covers everything the C++ unit suite covers and
-is green on Windows and Linux. Then the C++ `src/core` and `tests/unit` are
-removed, along with their CI jobs.
+is green on Windows and Linux. The C++ core is **not** removed yet: the C++
+platform adapters and crash harness link against it and remain the
+reference for R2. The whole C++ tree is removed at the end of R2.
 
 ---
 

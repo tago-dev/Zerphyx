@@ -1,0 +1,21 @@
+[package]
+name = "zerphyx-core"
+description = "Zerphyx domain and application layer: no Win32, no I/O, no dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# This table must stay empty. It is what makes the core unable to call Win32,
+# touch the disk or read the clock -- see ARCHITECTURE.md. CI enforces it.
+[dependencies]
+
+[dev-dependencies]
+zerphyx-testkit.workspace = true
+proptest.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

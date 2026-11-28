@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/zerphyx-core", "crates/zerphyx-testkit"]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2024"
+rust-version = "1.99"
+license = "LicenseRef-Proprietary"
+repository = "https://github.com/tago-dev/Zerphyx"
+publish = false
+
+# Shared lints. Every crate opts in with `[lints] workspace = true`.
+#
+# `unsafe_code = "forbid"` is overridden only by zerphyx-platform (phase R2),
+# the one crate that calls Win32. `unused_must_use = "deny"` is what turns a
+# discarded journal result -- a real defect found in the C++ port -- into a
+# compile error instead of a review finding.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+# Fallible code must report, not panic. Tests are exempt (see clippy.toml).
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[workspace.dependencies]
+zerphyx-core = { path = "crates/zerphyx-core" }
+zerphyx-testkit = { path = "crates/zerphyx-testkit" }
+proptest = "1"
+toml = "1"
+
+[profile.release]
+# Keep arithmetic overflow checks in release: a wrapped length or index in
+# the journal path is worse than a panic that rolls the transaction back.
+overflow-checks = true
+lto = "thin"
+codegen-units = 1
