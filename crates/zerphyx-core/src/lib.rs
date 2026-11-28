@@ -27,6 +27,7 @@ pub use domain::policy_table::{
 pub use ports::journal::Journal;
 pub use ports::log_sink::{LogLevel, LogSink, NullLogSink};
 pub use ports::mutation_adapter::MutationAdapter;
+pub use ports::process_watcher::{ProcessEvent, ProcessWatcher};
 pub use ports::system_query::{Clock, DetectedProcess, Privilege, ProcessQuery};
 pub use services::journal_codec::{DecodedJournal, JournalCodec, JournalHeader, RecordType};
 pub use services::policy_engine::PolicyEngine;

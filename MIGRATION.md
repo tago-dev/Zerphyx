@@ -300,6 +300,42 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > `cpp-reference`. Comments in the Rust tests that say "port of
 > `tests/...cpp`" refer to that tag.
 >
+> **CI.** Every GitHub Actions run until 2026-11-28 ended in
+> `startup_failure` with no jobs -- the account was billing-locked -- so
+> CI had never executed. The first real run passed Linux (the first
+> portability check), architecture, v1-python and, on Windows, everything
+> except four process-priority tests that assumed a `NORMAL` baseline (the
+> runner runs tests below normal and children inherit it); fixed in
+> PR #7, after which all four jobs passed.
+>
+> **Game detection (`process_watcher/`).** Replaces v1's WMI watcher
+> behind a new core port, `ProcessWatcher` / `ProcessEvent`:
+>
+> - `EtwWatcher` -- a real-time session on `Microsoft-Windows-Kernel-Process`
+>   (events 1 and 2, process keyword only), called directly through the
+>   `windows` crate. `ferrisetw` was dropped: it would have added a second
+>   `windows` version plus `rand`, `time`, `serde` and others to the
+>   LocalSystem service. Only `ProcessID` is read from each event, through
+>   TDH by name, so nothing depends on the event layout; the name comes
+>   from the process (falling back to the event's `ImageName`). A session
+>   left behind under the same name by a crashed service is stopped and
+>   recreated.
+> - `PollingWatcher` -- Toolhelp snapshots every second (v1's latency).
+> - `AutoWatcher` -- ETW, falling back to polling when ETW cannot start
+>   or is lost mid-run, reporting `BackendChanged`; `Lost` only if polling
+>   fails too. This closes the "ETW provider contention" risk below.
+>
+> v1 parity: a game already running when the watcher starts is not
+> reported as started, but its exit is. Tests watch uniquely named copies
+> of `PING.EXE`. ETW needs administrator rights: unelevated, the tests
+> check that ETW is refused and the fallback works; the real ETW tests
+> (detection, replacing a leftover session, losing the session mid-run)
+> run only elevated. CI sets `ZERPHYX_EXPECT_ELEVATED=1` on the Windows
+> job, which makes "not elevated" a failure, so they cannot pass there by
+> being skipped. **They had not run when this was written** -- the
+> development shell is not elevated; their first execution is the CI run
+> of the change that added them.
+>
 > **What keeps R2 open:**
 >
 > - **Services are not in the gate.** Stopping, starting and reconfiguring
@@ -308,8 +344,7 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 >   gate with a throwaway service is the remaining piece.
 > - The elevated `platform-tests` run of the service adapter tests has
 >   not happened yet.
-> - The ETW watcher and the `%ProgramData%` ACL.
-> - The Linux CI job has not run since the crate became partly portable.
+> - The `%ProgramData%` ACL.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record
@@ -321,8 +356,9 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
   4. `service_adapter` — SCM, no `sc.exe`
   5. `registry_adapter` — last; the only one that writes HKLM
 - `policy_loader.rs` — `policy.toml` → `PolicyTable` with `serde` + `toml`
-- `etw_process_watcher` (`ferrisetw`) replacing the WMI watcher, with a
-  Toolhelp polling fallback behind the same trait
+- `process_watcher` replacing the WMI watcher: ETW called directly through the
+  `windows` crate (not `ferrisetw`, decided in R2), with a Toolhelp polling
+  fallback behind the same trait
 - ACL setup for `%ProgramData%\Zerphyx\`
 
 Each adapter lands with a platform test that applies and reverts for real on
@@ -399,7 +435,7 @@ not reversible and is not a `Mutation`.
 |---|---|---|
 | **Slint licensing.** The royalty-free desktop license requires visible attribution; the alternatives are GPLv3 or a paid license. | Legal blocker on a commercial release if missed | Attribution in the About view from the first UI commit. Re-check the license terms before R5. |
 | **Code-signing certificate.** Client verification depends on it. EV cert ≈ $300–600/yr with identity validation that can take weeks. | Blocks R3 testing and R5 entirely | Start acquisition during R1. |
-| **ETW provider contention.** Another consumer can hold the kernel process provider. | Game detection silently stops | Keep a polling fallback behind the same trait. |
+| **ETW provider contention.** Another consumer can hold the kernel process provider. | Game detection silently stops | Done in R2: `AutoWatcher` falls back to Toolhelp polling when ETW cannot start or is lost mid-run, and reports it (`BackendChanged`); tested by stopping the session from outside. |
 | **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, C++-written journals kept as golden files the Rust codec must decode and reproduce byte for byte. |
 | **Porting C++ "by feel".** Lessons encoded in C++ comments and tests get lost. | Reintroduced defects (endless recovery replay, optimistic recovery) | Each C++ test is ported before its code is deleted; deletions happen per tier, only after the Rust tier is green. |
 | **`unsafe` creep.** Win32 calls spread outside the platform crate. | Memory-safety guarantees lost where they matter most | `unsafe_code = "forbid"` in every other crate; every `unsafe` block carries a `// SAFETY:` comment, enforced by clippy. |

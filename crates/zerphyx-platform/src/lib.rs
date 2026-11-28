@@ -27,6 +27,8 @@ pub mod privilege_adapter;
 #[cfg(windows)]
 pub mod process_adapter;
 #[cfg(windows)]
+pub mod process_watcher;
+#[cfg(windows)]
 pub mod registry_adapter;
 #[cfg(windows)]
 pub mod service_adapter;
@@ -43,6 +45,8 @@ pub use power_adapter::PowerAdapter;
 pub use privilege_adapter::PrivilegeAdapter;
 #[cfg(windows)]
 pub use process_adapter::{ProcessAdapter, ProcessIdentity, ProcessQuery};
+#[cfg(windows)]
+pub use process_watcher::{AutoWatcher, EtwWatcher, PollingWatcher};
 #[cfg(windows)]
 pub use registry_adapter::{Hive, RegistryAdapter, RegistryTarget};
 #[cfg(windows)]

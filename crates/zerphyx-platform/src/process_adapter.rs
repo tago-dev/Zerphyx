@@ -479,38 +479,64 @@ fn exe_name(entry: &PROCESSENTRY32W) -> String {
     String::from_utf16_lossy(entry.szExeFile.get(..length).unwrap_or_default())
 }
 
+/// Every running process, as (PID, executable file name), from one Toolhelp
+/// snapshot. Shared by [`ProcessQuery`] and the process watchers.
+pub(crate) fn running_processes() -> Result<Vec<DetectedProcess>, String> {
+    // SAFETY: plain value arguments; the returned handle is owned by
+    // `Snapshot` and closed on drop.
+    let snapshot = Snapshot(
+        unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.map_err(|error| {
+            format!(
+                "CreateToolhelp32Snapshot failed: {}",
+                windows_error_text(&error)
+            )
+        })?,
+    );
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).unwrap_or(u32::MAX),
+        ..Default::default()
+    };
+    let mut processes = Vec::new();
+    // SAFETY: `snapshot.0` is a live snapshot handle and `entry` is a
+    // writable PROCESSENTRY32W with dwSize set, as the API requires.
+    let mut more = unsafe { Process32FirstW(snapshot.0, &raw mut entry) }.is_ok();
+    while more {
+        processes.push(DetectedProcess {
+            pid: entry.th32ProcessID,
+            executable: exe_name(&entry),
+        });
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot.0, &raw mut entry) }.is_ok();
+    }
+    Ok(processes)
+}
+
+/// The executable file name of a running process, read from the process
+/// itself. `None` when it cannot be opened (gone, or protected).
+pub(crate) fn executable_of(pid: u32) -> Option<String> {
+    ProcessHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid)
+        .ok()?
+        .executable()
+        .ok()
+}
+
+/// Case-insensitive match of a file name against the watched executables.
+pub(crate) fn is_known(executable: &str, known_executables: &[String]) -> bool {
+    known_executables
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(executable))
+}
+
 impl zerphyx_core::ProcessQuery for ProcessQuery {
     fn find_game_process(&self, known_executables: &[String]) -> Option<DetectedProcess> {
         if known_executables.is_empty() {
             return None;
         }
-
-        // SAFETY: plain value arguments; the returned handle is owned by
-        // `Snapshot` and closed on drop.
-        let snapshot = Snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?);
-
-        let mut entry = PROCESSENTRY32W {
-            dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).ok()?,
-            ..Default::default()
-        };
-        // SAFETY: `snapshot.0` is a live snapshot handle and `entry` is a
-        // writable PROCESSENTRY32W with dwSize set, as the API requires.
-        let mut more = unsafe { Process32FirstW(snapshot.0, &raw mut entry) }.is_ok();
-        while more {
-            let name = exe_name(&entry);
-            if known_executables
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(&name))
-            {
-                return Some(DetectedProcess {
-                    pid: entry.th32ProcessID,
-                    executable: name,
-                });
-            }
-            // SAFETY: as above.
-            more = unsafe { Process32NextW(snapshot.0, &raw mut entry) }.is_ok();
-        }
-        None
+        running_processes()
+            .ok()?
+            .into_iter()
+            .find(|process| is_known(&process.executable, known_executables))
     }
 
     fn is_process_alive(&self, pid: u32) -> bool {
