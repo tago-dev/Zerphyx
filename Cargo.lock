@@ -589,6 +589,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerphyx-crashtest"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "windows",
+ "zerphyx-core",
+ "zerphyx-platform",
+]
+
+[[package]]
 name = "zerphyx-platform"
 version = "2.0.0-alpha.1"
 dependencies = [

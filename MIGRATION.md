@@ -154,8 +154,9 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > Done: `file_journal.rs`, `power_adapter.rs`, `timer_adapter.rs`,
 > `process_adapter.rs`, `service_adapter.rs`, `privilege_adapter.rs`,
 > `registry_adapter.rs`, `win32_util.rs` -- every adapter -- and
-> `policy_loader.rs`. 91 tests in the crate, all green locally with the
-> hardening flags (176 in the workspace), clippy clean: every C++ journal,
+> `policy_loader.rs`, plus the crash gate in `zerphyx-crashtest`. 91 tests
+> in the platform crate, all green locally with the hardening flags (177 in
+> the workspace with the gate), clippy clean: every C++ journal,
 > service and adapter test
 > (`test_adapters.cpp` in full), and an end-to-end tier where the core's
 > `Transaction` and `RecoveryManager` run on the real disk journal (a
@@ -256,10 +257,44 @@ Real disk, real Win32, built on the `windows` and `windows-service` crates.
 > `Mutation` records whether the *value* existed, not the key; fixing it
 > needs a journal format change and is deferred.
 >
-> **Next, in order:** the crash harness (the R2 exit gate), then the ETW
-> watcher and the `%ProgramData%` ACL. A first run of
-> `cargo test -p zerphyx-platform --features platform-tests` in an
-> elevated shell is still owed.
+> **Crash gate (the exit criterion below) -- passing.** `zerphyx-crashtest`
+> ports `tests/crash/`: a harness binary that runs a real transaction
+> through `FileJournal` and the real adapters, ticking a counter before
+> and after every journal write and every apply/revert, and calls
+> `TerminateProcess` on itself at tick N; and a driver test that kills it
+> at every one of the 42 boundaries, runs recovery in a fresh process,
+> compares the live state (read with raw Win32, not through the adapters)
+> with the baseline -- or with the optimized state when the journal on
+> disk holds a `Committed` record -- and then checks that a second
+> recovery finds nothing to do and moves nothing. It needs no
+> administrator rights and runs in the Windows CI job (about 40 s).
+>
+> The plan covers registry (restore a DWORD, restore a string, delete a
+> value that did not exist), process priority on a separate long-lived
+> process, the power scheme (re-applying the active one: zero net change)
+> and the timer -- every adapter that can run unelevated; C++ covered
+> registry and priority. Recovery runs with a guard that permits exactly
+> the gate's targets, not a permit-all.
+>
+> The gate was checked against deliberate breakage, each reverted
+> afterwards: a registry adapter that skips deleting a value that did not
+> exist fails at boundary 14 (the adapter even logged success -- only the
+> independent probe saw the value still there), and optimistic recovery
+> (`is_applied` instead of `may_be_live`) fails at boundary 6, the window
+> where the C++ gate first found that defect.
+>
+> **What keeps R2 open:**
+>
+> - **Services are not in the gate.** Stopping, starting and reconfiguring
+>   a service need elevation and belong on a VM snapshot; the exit
+>   criterion says "every adapter". A `platform-tests` variant of the
+>   gate with a throwaway service is the remaining piece.
+> - The elevated `platform-tests` run of the service adapter tests has
+>   not happened yet.
+> - The ETW watcher and the `%ProgramData%` ACL.
+> - Removing the C++ tree, which the exit criterion makes the last step
+>   of R2 -- a decision to take once the items above are settled.
+> - The Linux CI job has not run since the crate became partly portable.
 
 - `file_journal.rs`: the `.zjl` format on disk, `create_new`,
   `FILE_FLAG_WRITE_THROUGH`, `sync_all` after every record, truncate-at-first-bad-record

@@ -182,11 +182,10 @@ zerphyx/
 │   │       ├── tray.rs
 │   │       └── service_client.rs     # async wrapper over zerphyx-ipc
 │   │
-│   └── zerphyx-cli/                  # zerphyx-cli.exe
-│
-├── tests/                            # workspace-level integration tests
-│   ├── platform/                     # requires Windows + admin, VM-gated
-│   └── crash/                        # kill at every mutation boundary
+│   ├── zerphyx-cli/                  # zerphyx-cli.exe
+│   │
+│   └── zerphyx-crashtest/            # the crash gate: harness bin + driver test
+│                                     # (Cargo has no workspace-level tests)
 │
 ├── installer/
 │   └── zerphyx.wxs                   # WiX: registers the service, sets ACLs
@@ -681,8 +680,8 @@ both a sink and the client.
 | Tier | Scope | Command | Needs |
 |---|---|---|---|
 | unit | core domain + application against `zerphyx-testkit` fakes | `cargo test -p zerphyx-core` | nothing; runs on any OS in CI |
-| platform | each adapter applies and reverts for real | `cargo test -p zerphyx-platform --features platform-tests` | Windows + admin, VM snapshot |
-| crash | terminate at every mutation boundary | `cargo test --test crash --features platform-tests` | VM snapshot, gated nightly |
+| platform | each adapter applies and reverts for real | `cargo test -p zerphyx-platform` (read-only and HKCU / child-process paths); `--features platform-tests` adds the mutating service paths | Windows; the feature needs admin and a VM snapshot |
+| crash | terminate at every mutation boundary | `cargo test -p zerphyx-crashtest` | Windows, no admin (HKCU, a temp dir, a child process); runs in the Windows CI job |
 
 The C++ Catch2 suites (unit, platform, crash) are the specification for the
 Rust tests, and the Python v1 suite remains the behavioral reference — see
