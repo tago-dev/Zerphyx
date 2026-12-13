@@ -24,7 +24,7 @@ use zerphyx_testkit::{
     RecordingLogSink,
 };
 use zerphyxd::host::{Host, Ports};
-use zerphyxd::server::{Shared, run_host, serve};
+use zerphyxd::server::{Command, Shared, run_host, serve};
 
 /// As in the platform pipe tests: the service DACL plus the creator, so an
 /// unelevated test can create the instances `accept` needs.
@@ -243,5 +243,38 @@ fn status_is_answered_while_a_change_is_in_progress() {
                 ..
             })
         ));
+    });
+}
+
+#[test]
+fn stopping_the_host_ends_the_active_session() {
+    // What the SCM's stop does: Command::Stop to the host. The session that
+    // is active must be rolled back before the host loop returns.
+    let name = unique_name();
+    let (commands, shared) = start_service(&name);
+
+    within("activate, then stop", move || {
+        let mut client = zerphyx_ipc::client::connect(&name, TIMEOUT).unwrap();
+        let Response::TransactionResult(on) = client
+            .call(Request::ActivateProfile {
+                name: "standard".to_owned(),
+            })
+            .unwrap()
+        else {
+            panic!("no transaction result");
+        };
+        assert!(on.success, "{:?}", on.results);
+        assert_eq!(shared.status().state, ServiceState::Active);
+
+        commands.send(Command::Stop).unwrap();
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while shared.status().state != ServiceState::Idle {
+            assert!(std::time::Instant::now() < deadline, "still active");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(shared.status().active_session.is_none());
+
+        // Nothing is answered after the stop: the host loop is gone.
+        assert!(client.call(Request::Deactivate).is_err());
     });
 }

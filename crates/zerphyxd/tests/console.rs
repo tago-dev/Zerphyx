@@ -5,20 +5,18 @@
 #![cfg(all(windows, feature = "platform-tests"))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use zerphyx_core::Privilege;
 use zerphyx_ipc::{Request, Response, ServiceState};
-use zerphyx_platform::{PowerAdapter, PrivilegeAdapter};
+use zerphyx_platform::PowerAdapter;
+
+mod common;
+use common::{TempDir, activate, assert_elevated, baseline_scheme, high_performance, policy};
 
 const ZERPHYXD: &str = env!("CARGO_BIN_EXE_zerphyxd");
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-fn policy() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/policy.toml")
-}
 
 /// A `zerphyxd --console` child, killed on drop -- TerminateProcess, the
 /// same way a crash ends it.
@@ -72,51 +70,8 @@ impl Drop for Service {
     }
 }
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("zerphyxd-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn pipe_name(tag: &str) -> String {
     format!(r"\\.\pipe\zerphyxd-console-{tag}-{}", std::process::id())
-}
-
-fn activate(client: &mut zerphyx_ipc::Client<std::fs::File>) {
-    let Response::TransactionResult(report) = client
-        .call(Request::ActivateProfile {
-            name: "standard".to_owned(),
-        })
-        .unwrap()
-    else {
-        panic!("no transaction result");
-    };
-    assert!(report.success, "{:#?}", report.results);
-}
-
-fn high_performance() -> String {
-    // The scheme `standard` switches to, from the policy file.
-    let text = std::fs::read_to_string(policy()).unwrap();
-    let table = zerphyx_platform::parse_policy(&text).unwrap();
-    table.power_plan_high_performance().to_ascii_lowercase()
-}
-
-fn assert_elevated() {
-    assert!(
-        PrivilegeAdapter.is_elevated(),
-        "platform-tests needs an elevated shell"
-    );
 }
 
 /// One test, not two: both change the machine's power scheme, and run in
@@ -124,25 +79,7 @@ fn assert_elevated() {
 #[test]
 fn the_service_applies_restores_and_ends_what_a_crash_left_active() {
     assert_elevated();
-    if PowerAdapter::active_scheme_guid()
-        .unwrap()
-        .eq_ignore_ascii_case(&high_performance())
-    {
-        // Already where `standard` goes: nothing would change and the test
-        // would prove nothing. Start from Balanced instead (the runner is
-        // discarded after the job).
-        let status = Command::new("powercfg")
-            .args(["/setactive", "381b4222-f694-41f0-9685-ff5bb260df2e"])
-            .status()
-            .unwrap();
-        assert!(status.success(), "powercfg /setactive failed");
-    }
-    let baseline = PowerAdapter::active_scheme_guid().unwrap();
-    assert_ne!(
-        baseline.to_ascii_lowercase(),
-        high_performance(),
-        "the runner must not already be on high performance, or the test proves nothing"
-    );
+    let baseline = baseline_scheme();
 
     // 1. Activate and deactivate through the pipe.
     {
