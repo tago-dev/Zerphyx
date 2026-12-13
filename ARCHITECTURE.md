@@ -63,7 +63,7 @@ removed once the Rust crash gate passed; it remains available at the git tag
 
 # Component Model
 
-One Cargo workspace, seven crates:
+One Cargo workspace, eight crates (plus the crash gate, `zerphyx-crashtest`):
 
 | Crate | Kind | Privilege | Depends on |
 |---|---|---|---|
@@ -73,7 +73,8 @@ One Cargo workspace, seven crates:
 | `zerphyx-testkit` | library (dev-only) | — | `core` — in-memory fakes of every port |
 | `zerphyxd` | binary — Windows Service | LocalSystem | `core`, `platform`, `ipc` |
 | `zerphyx-ui` | binary — `Zerphyx.exe` (Slint) | Medium IL, **no UAC** | `ipc`, `slint`, `tray-icon` |
-| `zerphyx-cli` | binary — console client | Medium IL | `ipc`, `clap` |
+| `zerphyx-peer` | library | — | `windows` — read-only check that the pipe's server is the service |
+| `zerphyx-cli` | binary — console client | Medium IL | `ipc`, `peer` |
 
 ## Dependency direction
 
@@ -102,11 +103,13 @@ Rules, enforced by the crate graph — not by convention:
   It cannot reach Win32, the file system or the clock. CI checks the table
   stays empty, and builds and tests the crate on Linux.
 - `zerphyx-ui` and `zerphyx-cli` depend **only** on `zerphyx-ipc` for anything
-  touching the service. Neither declares `zerphyx-platform`, so they
-  physically cannot touch the registry.
+  touching the service, plus `zerphyx-peer` to check who serves the pipe
+  before they send anything. `zerphyx-peer` only reads (the pipe's server
+  PID, the SCM's record of the service, a token's elevation). Neither
+  declares `zerphyx-platform`, so they physically cannot touch the registry.
 - `zerphyx-platform` depends on `core` to implement its traits. Never the reverse.
-- `unsafe` is allowed only in `zerphyx-platform` (and the FFI edges of
-  `zerphyxd`). Every other crate sets `#![forbid(unsafe_code)]`.
+- `unsafe` is allowed only in `zerphyx-platform`, `zerphyx-peer` (and the
+  FFI edges of `zerphyxd`). Every other crate sets `#![forbid(unsafe_code)]`.
 
 ---
 
@@ -187,7 +190,9 @@ zerphyx/
 │   │       ├── tray.rs
 │   │       └── service_client.rs     # async wrapper over zerphyx-ipc
 │   │
-│   ├── zerphyx-cli/                  # zerphyx-cli.exe
+│   ├── zerphyx-peer/                 # clients' read-only check of the pipe's server
+│   │
+│   ├── zerphyx-cli/                  # zerphyx-cli.exe: every command, no UI
 │   │
 │   └── zerphyx-crashtest/            # the crash gate: harness bin + driver test
 │                                     # (Cargo has no workspace-level tests)
@@ -578,11 +583,17 @@ instead of becoming a second instance of their pipe. Clients connect with
 identification-level impersonation only, so a process holding the pipe can
 learn who connected but never act as them.
 
-Open: the client does not yet check that the server is the service. If a
-user process takes the name while the service is stopped, clients would
-talk to it. The check (`GetNamedPipeServerProcessId`, then the process is
-`zerphyxd` running as `LocalSystem`) needs Win32, so it cannot live in the
-`unsafe`-free `zerphyx-ipc`; it lands with the client verification work.
+Clients check that the server is the service before sending anything
+(`zerphyx-peer`). A user process can take the name while the service is
+stopped, so the client asks the kernel for the server's PID
+(`GetNamedPipeServerProcessId`) and requires it to be the PID the SCM holds
+for the running `Zerphyx` service, which the SCM must record as
+`zerphyxd.exe` running as `LocalSystem`. Only an administrator can install
+or reconfigure a service, and the check needs no access to the service
+process, which a standard user does not have. `zerphyxd --console` is
+accepted only with `--console-service`, and then must be an elevated
+`zerphyxd.exe`. Still open: `WinVerifyTrust` on the server image, which
+needs the certificate.
 
 Where the code lives: the server end (`zerphyx_platform::pipe_server`)
 needs Win32 and `unsafe`; the client (`zerphyx_ipc::client`) is plain
