@@ -6,3 +6,6 @@
 #
 # Add a key here, with a comment naming it, before the builds it signs ship.
 # Remove a key only once no supported build is signed with it.
+
+# Tago, self-signed build key (tools/signing/new-signing-key.ps1, 2026-12-13)
+549bbc0e0d8fe0b72fc6965cf4d05b215fa9d9a84c9d864b3004cd79d9bfd18b
