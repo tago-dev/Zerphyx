@@ -415,7 +415,7 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
   `GetNamedPipeClientProcessId` (done); `WinVerifyTrust` chain
   verification and the client's check of the server (open)
 - `zerphyxd`: session host, recovery on start, the gate, the pipe loop
-  (done, `--console`); the SCM dispatcher (open)
+  (done, `--console`); the SCM dispatcher (done)
 - `zerphyx-cli`: exercises the full command set with no UI
 
 > **Status.** Protocol done (`crates/zerphyx-ipc`, no Win32, tested on
@@ -495,8 +495,38 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 > `custom` waits for a settings store. The selected profile is kept in
 > memory only. `GetJournalHistory` answers "not available yet".
 >
-> Next: run under the SCM (dispatcher, install for tests), then
-> `zerphyx-cli` and the exit criterion.
+> **SCM dispatcher done.** `zerphyxd` with no `--console` hands itself to
+> the Service Control Manager through `windows-service` (`src/service.rs`;
+> `define_windows_service!` keeps the crate free of its own `unsafe`).
+> Both modes share `daemon::run`; under the SCM the same flags come from
+> the service's `binPath`, and `--log FILE` stands in for the Event Log
+> sink until it lands (a service has no stderr).
+>
+> - `StartPending` while the data directory is secured and recovery runs,
+>   `Running` only once the pipe is open, `Stopped` only after the host
+>   loop has ended. Stop and pre-shutdown are accepted (pre-shutdown, not
+>   shutdown: the SCM waits for a pre-shutdown service, a shutdown handler
+>   gets seconds). A failed start reports a service-specific exit code 1.
+> - Stopping is `Command::Stop` to the host. A change already running
+>   finishes; then `run_host` calls `Host::stop`, which rolls the active
+>   session back and closes it in the journal before the loop returns --
+>   however the loop ends, the listener failing included. If the rollback
+>   cannot reopen the journal, or the machine goes down first, the session
+>   stays recorded as active and the next start ends it before the pipe
+>   opens. Either way the R3 rule holds: no optimization outlives the
+>   service. `--console` keeps no stop path: closing it ends it like a
+>   crash, which its end-to-end test relies on.
+> - Runs as LocalSystem, image `zerphyxd.exe`, pipe `PIPE_NAME`; the
+>   installer registers it as `Zerphyx` (the SCM does not check the name
+>   for an own-process service, so tests install it under another).
+> - Tests: `Host::stop` on fakes (Linux too); a stop through the real pipe
+>   loop on fakes; and with `--features platform-tests`
+>   (`tests/service.rs`) the binary installed as a throwaway LocalSystem
+>   service, a client turning `standard` on, and an SCM stop that must
+>   bring the power scheme back before `Stopped` -- then a second start
+>   that must find nothing left to end.
+>
+> Next: `zerphyx-cli` and the exit criterion.
 
 By the end of this phase the product is functionally complete and testable
 headless. Everything after is presentation.
