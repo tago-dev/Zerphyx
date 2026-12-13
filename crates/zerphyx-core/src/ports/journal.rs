@@ -27,9 +27,14 @@ pub trait Journal {
     /// otherwise recovery cannot tell which mutations actually landed.
     fn mark(&mut self, index: usize, status: MutationStatus) -> ActionResult;
 
-    /// Reopens a journal that [`load_incomplete`](Self::load_incomplete)
-    /// returned, so recovery can append its own status marks and a closing
-    /// commit record.
+    /// Reopens a journal that [`load_incomplete`](Self::load_incomplete) or
+    /// [`load_active`](Self::load_active) returned, so a rollback can append
+    /// its own status marks and a closing commit record. A journal closed
+    /// with any status but `Committed` is finished and must be refused.
+    ///
+    /// Reopening an active session is how it is turned off: the commit that
+    /// ended its transaction also closed the journal, and a second commit
+    /// record (`Restored`) supersedes the first -- the last one wins.
     ///
     /// Without this the recovery path cannot write at all: the session was
     /// written by a dead process, every `mark` and `commit` fails, the file
@@ -46,4 +51,11 @@ pub trait Journal {
 
     /// Sessions whose journal has no commit record.
     fn load_incomplete(&mut self) -> Vec<OptimizationSession>;
+
+    /// Sessions whose last commit record is `Committed`: optimizations that
+    /// were applied and never turned off. The service ends them at start
+    /// (MIGRATION.md, R3 decision: an optimization never outlives the
+    /// service). A rollback that died half-way also lands here, since its
+    /// own commit record was never written.
+    fn load_active(&mut self) -> Vec<OptimizationSession>;
 }

@@ -223,6 +223,8 @@ pub struct JournalState {
     pub records: Vec<Mutation>,
     pub marks: Vec<(usize, MutationStatus)>,
     pub incomplete: Vec<OptimizationSession>,
+    /// What `load_active` returns: committed sessions never turned off.
+    pub active: Vec<OptimizationSession>,
 
     /// Session ids whose reopen fails -- the "crashed journal is gone or
     /// unreadable" case recovery must survive without pretending.
@@ -325,6 +327,10 @@ impl Journal for FakeJournal {
 
     fn load_incomplete(&mut self) -> Vec<OptimizationSession> {
         self.state.borrow().incomplete.clone()
+    }
+
+    fn load_active(&mut self) -> Vec<OptimizationSession> {
+        self.state.borrow().active.clone()
     }
 }
 

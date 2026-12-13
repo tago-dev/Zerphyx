@@ -1,0 +1,95 @@
+//! The per-connection gate, before a request reaches the host
+//! (ARCHITECTURE.md, "Security", levels 2 and 3 as far as they go today).
+//!
+//! * `Hello` first, with this build's protocol version; anything else
+//!   first, or another version, ends the connection.
+//! * A mutating request needs a caller in an interactive session.
+//!
+//! Level 2 -- `WinVerifyTrust` on the caller's image -- is not here yet: it
+//! needs the code-signing certificate (MIGRATION.md, R3).
+
+use zerphyx_ipc::{PROTOCOL_VERSION, RejectReason, Request, Response};
+
+/// Who is on the other end, as the kernel reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caller {
+    pub pid: u32,
+    /// The caller's Terminal Services session; `None` if it could not be
+    /// read (the process may already have exited).
+    pub session_id: Option<u32>,
+}
+
+impl Caller {
+    /// Session 0 is where services run; nobody logs on there. A caller
+    /// whose session cannot be read is not trusted to be interactive.
+    #[must_use]
+    pub const fn is_interactive(&self) -> bool {
+        matches!(self.session_id, Some(session) if session != 0)
+    }
+}
+
+/// What to do with one incoming request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admission {
+    /// Pass it to the host.
+    Forward,
+    /// Answer with this and keep the connection.
+    Answer(Response),
+    /// Answer with this, then close the connection.
+    Close(Response),
+}
+
+fn reject(reason: RejectReason, detail: impl Into<String>) -> Response {
+    Response::Reject {
+        reason,
+        detail: detail.into(),
+    }
+}
+
+/// The state of one connection.
+#[derive(Debug, Default)]
+pub struct Gate {
+    greeted: bool,
+}
+
+impl Gate {
+    #[must_use]
+    pub const fn greeted(&self) -> bool {
+        self.greeted
+    }
+
+    pub fn admit(&mut self, request: &Request, caller: &Caller) -> Admission {
+        if !self.greeted {
+            return match request {
+                Request::Hello { protocol_version } if *protocol_version == PROTOCOL_VERSION => {
+                    self.greeted = true;
+                    Admission::Answer(Response::Ack)
+                }
+                Request::Hello { protocol_version } => Admission::Close(reject(
+                    RejectReason::VersionMismatch,
+                    format!(
+                        "the client speaks protocol {protocol_version}, this service {PROTOCOL_VERSION}; update Zerphyx"
+                    ),
+                )),
+                _ => Admission::Close(reject(
+                    RejectReason::HelloRequired,
+                    "the first message must be Hello",
+                )),
+            };
+        }
+
+        if matches!(request, Request::Hello { .. }) {
+            return Admission::Answer(reject(
+                RejectReason::InvalidRequest,
+                "Hello was already exchanged",
+            ));
+        }
+        if request.is_mutating() && !caller.is_interactive() {
+            return Admission::Answer(reject(
+                RejectReason::NotInteractive,
+                "changes can only be requested from an interactive session",
+            ));
+        }
+        Admission::Forward
+    }
+}

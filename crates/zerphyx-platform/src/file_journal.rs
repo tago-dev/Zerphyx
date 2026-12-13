@@ -340,10 +340,15 @@ impl Journal for FileJournal {
                 format!("journal at {} has no usable header", path.display()),
             );
         }
-        if decoded.committed {
+        // A session committed as `Committed` is active, and is reopened to
+        // turn it off. Any other final status is a finished session.
+        if decoded.committed && decoded.final_status != SessionStatus::Committed {
             return ActionResult::fail(
                 "journal_resume",
-                format!("session {session_id} is already committed"),
+                format!(
+                    "session {session_id} is already closed as {}",
+                    decoded.final_status
+                ),
             );
         }
 
@@ -438,6 +443,28 @@ impl Journal for FileJournal {
                 profile_name: decoded.header.profile_name,
                 started_unix: decoded.header.started_unix,
                 status: SessionStatus::Crashed,
+                mutations: decoded.mutations,
+            })
+            .collect()
+    }
+
+    fn load_active(&mut self) -> Vec<OptimizationSession> {
+        let open_path = self.file.as_ref().and_then(|_| self.current_path());
+
+        journal_files(&self.directory)
+            .into_iter()
+            .filter(|path| open_path.as_deref() != Some(path.as_path()))
+            .map(|path| decode_file(&path))
+            .filter(|decoded| {
+                decoded.committed
+                    && decoded.final_status == SessionStatus::Committed
+                    && !decoded.header.session_id.is_empty()
+            })
+            .map(|decoded| OptimizationSession {
+                id: decoded.header.session_id,
+                profile_name: decoded.header.profile_name,
+                started_unix: decoded.header.started_unix,
+                status: SessionStatus::Committed,
                 mutations: decoded.mutations,
             })
             .collect()

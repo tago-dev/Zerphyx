@@ -387,3 +387,97 @@ fn a_legitimate_journal_passes_the_policy_guard() {
     assert_eq!(f.system.get(TWEAK_TARGET), MutationValue::Dword(20));
     assert_eq!(f.system.get("active_scheme"), "balanced-guid".into());
 }
+
+// ---------------------------------------------------------------------------
+// Ending sessions still active at start (R3 decision: an optimization never
+// outlives the service).
+// ---------------------------------------------------------------------------
+
+struct DenyAll;
+
+impl TargetGuard for DenyAll {
+    fn permits(&self, _: &Mutation) -> bool {
+        false
+    }
+}
+
+impl Fixture {
+    fn end_active_with(&self, guard: &dyn TargetGuard) -> zerphyx_core::RecoveryReport {
+        let mut transaction = self.transaction();
+        RecoveryManager::new(guard, &self.log).end_active_sessions(&mut transaction)
+    }
+
+    /// The crashed session's mutations, but committed as active.
+    fn active_session() -> OptimizationSession {
+        OptimizationSession {
+            id: "active-1".to_owned(),
+            status: SessionStatus::Committed,
+            ..Self::crashed_session()
+        }
+    }
+}
+
+#[test]
+fn no_active_session_means_nothing_to_end() {
+    let f = Fixture::new();
+    let report = f.end_active_with(&PermitAll);
+    assert_eq!(report.sessions_found, 0);
+    assert!(report.clean());
+    assert!(f.journal.view().resumed.is_empty());
+}
+
+#[test]
+fn an_active_session_is_restored_and_closed_as_restored() {
+    let f = Fixture::new();
+    f.crash_left_behind();
+    f.journal.state().active.push(Fixture::active_session());
+
+    let report = f.end_active_with(&PermitAll);
+
+    assert_eq!(report.sessions_found, 1);
+    assert_eq!(report.sessions_recovered, 1);
+    assert!(report.clean(), "{:?}", report.results);
+    // Reopened first, so the rollback's marks and commit can be written.
+    assert_eq!(f.journal.view().resumed, vec!["active-1".to_owned()]);
+    assert_eq!(f.journal.view().final_status, SessionStatus::Restored);
+    assert_eq!(f.system.get("active_scheme"), "balanced-guid".into());
+    assert!(!f.system.has("reg:absent"));
+}
+
+#[test]
+fn ending_an_active_session_still_obeys_the_guard() {
+    // The session comes from a file: a tampered journal must not become a
+    // way to write arbitrary targets as LocalSystem.
+    let f = Fixture::new();
+    f.crash_left_behind();
+    f.journal.state().active.push(Fixture::active_session());
+
+    let report = f.end_active_with(&DenyAll);
+
+    assert_eq!(report.sessions_failed, 1);
+    assert!(f.power.reverted().is_empty());
+    assert!(f.registry.reverted().is_empty());
+    assert_eq!(f.journal.view().final_status, SessionStatus::Failed);
+}
+
+#[test]
+fn an_active_session_that_cannot_be_reopened_is_left_for_the_next_start() {
+    let f = Fixture::new();
+    f.crash_left_behind();
+    f.journal.state().active.push(Fixture::active_session());
+    f.journal
+        .state()
+        .fail_resume_for
+        .insert("active-1".to_owned());
+
+    let report = f.end_active_with(&PermitAll);
+
+    assert_eq!(report.sessions_failed, 1);
+    assert!(mentions(&report.results, "next start"));
+    // Nothing reverted without a journal to record it in.
+    assert!(f.power.reverted().is_empty());
+    assert_eq!(
+        f.system.get("active_scheme"),
+        "high-performance-guid".into()
+    );
+}
