@@ -27,7 +27,7 @@ use zerphyx_ipc::{
 };
 use zerphyx_platform::{PipeConnection, PipeListener};
 
-use crate::connection::{Admission, Caller, Gate};
+use crate::connection::{Admission, Authorization, Caller, ClientTrust, Gate};
 use crate::host::Host;
 
 /// Frames queued for one client before it counts as not reading.
@@ -148,10 +148,12 @@ pub fn run_host(host: &mut Host<'_>, commands: &Receiver<Command>, shared: &Shar
 }
 
 /// Accepts clients until the listener is stopped, one thread pair each.
+/// Each client's signature is checked against `trust` as it connects.
 pub fn serve(
     listener: &mut PipeListener,
     commands: &Sender<Command>,
     shared: &Arc<Shared>,
+    trust: &Arc<ClientTrust>,
 ) -> io::Result<()> {
     loop {
         let connection = match listener.accept() {
@@ -161,7 +163,8 @@ pub fn serve(
         };
         let commands = commands.clone();
         let shared = Arc::clone(shared);
-        std::thread::spawn(move || client(&connection, &commands, &shared));
+        let trust = Arc::clone(trust);
+        std::thread::spawn(move || client(&connection, &commands, &shared, &trust));
     }
 }
 
@@ -175,11 +178,30 @@ impl Drop for ChangeGuard<'_> {
     }
 }
 
-fn client(connection: &Arc<PipeConnection>, commands: &Sender<Command>, shared: &Shared) {
+/// Level 2 of ARCHITECTURE.md, "Security": the image of the process that
+/// connected must be signed by a trusted key. Checked once, on this
+/// client's own thread, so a slow check delays no one else.
+fn authorize(caller: &Caller, trust: &ClientTrust) -> Authorization {
+    match trust {
+        ClientTrust::AnyClient => Authorization::Unchecked,
+        ClientTrust::Signers(keys) => match zerphyx_peer::verify_client(caller.pid, keys) {
+            Ok(()) => Authorization::Verified,
+            Err(refusal) => Authorization::Refused(refusal.to_string()),
+        },
+    }
+}
+
+fn client(
+    connection: &Arc<PipeConnection>,
+    commands: &Sender<Command>,
+    shared: &Shared,
+    trust: &ClientTrust,
+) {
     let caller = Caller {
         pid: connection.client_pid(),
         session_id: connection.client_session(),
     };
+    let authorization = authorize(&caller, trust);
     let (outbox, queue) = mpsc::sync_channel::<Frame>(CLIENT_QUEUE);
     let writer = {
         let connection = Arc::clone(connection);
@@ -194,7 +216,7 @@ fn client(connection: &Arc<PipeConnection>, commands: &Sender<Command>, shared: 
         })
     };
 
-    let mut gate = Gate::default();
+    let mut gate = Gate::new(authorization);
     let mut subscription = None;
     // Closed, failed or malformed all end the loop: a stream cannot be
     // resynchronized after a bad frame.

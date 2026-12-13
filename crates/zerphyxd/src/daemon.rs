@@ -13,16 +13,19 @@ use zerphyx_core::{
     AdapterRegistry, Clock, LogLevel, LogSink, MutationAdapter, PolicyEngine, Privilege,
     SafetyValidator, Transaction,
 };
+use zerphyx_peer::signature::{KeyPin, built_in_signers};
 use zerphyx_platform::{
     FileJournal, PipeListener, PipeSecurity, PowerAdapter, PrivilegeAdapter, ProcessAdapter,
     ProcessQuery, RegistryAdapter, ServiceRunStateAdapter, ServiceStartTypeAdapter, TimerAdapter,
     load_policy, prepare_data_directory,
 };
+use zerphyxd::connection::ClientTrust;
 use zerphyxd::host::{Host, Ports};
 use zerphyxd::server::{Command, Shared, run_host, serve};
 
 pub const USAGE: &str = "usage: zerphyxd [--console] [--policy FILE] [--journal DIR] \
-                         [--pipe NAME] [--log FILE]";
+                         [--pipe NAME] [--log FILE] [--trust-signer PIN]... \
+                         [--allow-unsigned-clients]";
 
 /// The command line. Under the SCM the same flags come from the service's
 /// `binPath`, which is how the tests point an installed service at a
@@ -34,6 +37,12 @@ pub struct Options {
     pub journal: Option<PathBuf>,
     pub pipe: String,
     pub log: Option<PathBuf>,
+    /// Signer keys trusted on top of the built-in list
+    /// (`zerphyx-peer/trusted-signers.txt`).
+    pub signers: Vec<KeyPin>,
+    /// Accept clients without checking their signature. Development and
+    /// tests only.
+    pub allow_unsigned_clients: bool,
 }
 
 impl Options {
@@ -48,6 +57,8 @@ impl Options {
             journal: None,
             pipe: zerphyx_ipc::PIPE_NAME.to_owned(),
             log: None,
+            signers: Vec::new(),
+            allow_unsigned_clients: false,
         };
         let mut iter = args.into_iter();
         while let Some(flag) = iter.next() {
@@ -58,6 +69,8 @@ impl Options {
                 "--journal" => options.journal = Some(PathBuf::from(value()?)),
                 "--pipe" => options.pipe = value()?,
                 "--log" => options.log = Some(PathBuf::from(value()?)),
+                "--trust-signer" => options.signers.push(value()?.parse()?),
+                "--allow-unsigned-clients" => options.allow_unsigned_clients = true,
                 other => return Err(format!("unknown argument {other}\n{USAGE}")),
             }
         }
@@ -121,6 +134,25 @@ impl LogSink for Log {
     }
 }
 
+/// Which clients to accept. With no trusted signer at all the service
+/// refuses to start: it could serve no one, and failing here says why.
+fn client_trust(options: &Options) -> Result<ClientTrust, String> {
+    if options.allow_unsigned_clients {
+        return Ok(ClientTrust::AnyClient);
+    }
+    let mut signers = built_in_signers()?;
+    signers.extend(options.signers.iter().copied());
+    if signers.is_empty() {
+        return Err(
+            "no trusted client signer: this build's trusted-signers.txt is empty; \
+                    pass --trust-signer PIN, or --allow-unsigned-clients for development \
+                    (docs/SIGNING.md)"
+                .to_owned(),
+        );
+    }
+    Ok(ClientTrust::Signers(signers))
+}
+
 fn adapters() -> AdapterRegistry {
     let all: [Box<dyn MutationAdapter>; 6] = [
         Box::new(ServiceRunStateAdapter),
@@ -180,6 +212,19 @@ fn serve_until_stopped(
         return Err("administrator rights are required".to_owned());
     }
 
+    let trust = Arc::new(client_trust(options)?);
+    match &*trust {
+        ClientTrust::AnyClient => {
+            log.warning("accepting unsigned clients (--allow-unsigned-clients): development only");
+        }
+        ClientTrust::Signers(keys) => {
+            log.info(&format!(
+                "accepting clients signed by {} key(s)",
+                keys.len()
+            ));
+        }
+    }
+
     let policy = load_policy(&options.policy)
         .map_err(|error| format!("{}: {}", options.policy.display(), error.message()))?;
     let journal_dir = match &options.journal {
@@ -228,7 +273,7 @@ fn serve_until_stopped(
     let server = {
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || {
-            let result = serve(&mut listener, &commands, &shared);
+            let result = serve(&mut listener, &commands, &shared, &trust);
             let _ = commands.send(Command::Stop);
             result
         })

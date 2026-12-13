@@ -215,20 +215,7 @@ fn process_record(pid: u32) -> Result<ProcessRecord, Refusal> {
         })?,
     );
 
-    let mut image = vec![0_u16; 32 * 1024];
-    let mut length = u32::try_from(image.len()).unwrap_or(u32::MAX);
-    // SAFETY: `image` is writable for `length` UTF-16 units and outlives
-    // the call; `length` is a valid in/out pointer.
-    unsafe {
-        QueryFullProcessImageNameW(
-            process.0,
-            PROCESS_NAME_WIN32,
-            PWSTR(image.as_mut_ptr()),
-            &raw mut length,
-        )
-    }
-    .map_err(|error| Refusal::Query(format!("QueryFullProcessImageName: {}", text(&error))))?;
-    let image = String::from_utf16_lossy(image.get(..length as usize).unwrap_or_default());
+    let image = process_image(pid).map_err(Refusal::Query)?;
 
     let mut token = HANDLE::default();
     // SAFETY: `process.0` is live and `token` is a valid out-pointer; the
@@ -261,4 +248,31 @@ fn process_record(pid: u32) -> Result<ProcessRecord, Refusal> {
         image,
         elevated: elevation.TokenIsElevated != 0,
     })
+}
+
+/// The full Win32 path of the image process `pid` was started from.
+/// `PROCESS_QUERY_LIMITED_INFORMATION` is enough, so this works on another
+/// user's process too when run as LocalSystem.
+pub(crate) fn process_image(pid: u32) -> Result<String, String> {
+    // SAFETY: plain values; the returned handle is owned by `Owned`.
+    let process = Owned(
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            .map_err(|error| format!("cannot open process {pid}: {}", text(&error)))?,
+    );
+    let mut image = vec![0_u16; 32 * 1024];
+    let mut length = u32::try_from(image.len()).unwrap_or(u32::MAX);
+    // SAFETY: `image` is writable for `length` UTF-16 units and outlives
+    // the call; `length` is a valid in/out pointer.
+    unsafe {
+        QueryFullProcessImageNameW(
+            process.0,
+            PROCESS_NAME_WIN32,
+            PWSTR(image.as_mut_ptr()),
+            &raw mut length,
+        )
+    }
+    .map_err(|error| format!("QueryFullProcessImageName: {}", text(&error)))?;
+    Ok(String::from_utf16_lossy(
+        image.get(..length as usize).unwrap_or_default(),
+    ))
 }

@@ -1,14 +1,40 @@
 //! The per-connection gate, before a request reaches the host
-//! (ARCHITECTURE.md, "Security", levels 2 and 3 as far as they go today).
+//! (ARCHITECTURE.md, "Security", levels 2 and 3).
 //!
+//! * A client whose signature was refused ([`Authorization::Refused`]) is
+//!   answered `NotAuthorized` and disconnected, whatever it sends first.
 //! * `Hello` first, with this build's protocol version; anything else
 //!   first, or another version, ends the connection.
 //! * A mutating request needs a caller in an interactive session.
 //!
-//! Level 2 -- `WinVerifyTrust` on the caller's image -- is not here yet: it
-//! needs the code-signing certificate (MIGRATION.md, R3).
+//! The signature itself is checked when the client connects
+//! (`zerphyx_peer::verify_client`, in the pipe loop); this gate acts on
+//! the result.
 
 use zerphyx_ipc::{PROTOCOL_VERSION, RejectReason, Request, Response};
+use zerphyx_peer::signature::KeyPin;
+
+/// Which clients the service accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientTrust {
+    /// Those whose image is signed by one of these keys -- the default.
+    Signers(Vec<KeyPin>),
+    /// Any client, signed or not: `--allow-unsigned-clients`, for
+    /// development and tests only. Setting it on an installed service takes
+    /// an administrator, as does any change to the service's command line.
+    AnyClient,
+}
+
+/// The outcome of the client's signature check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Authorization {
+    /// Signed by a trusted key.
+    Verified,
+    /// Not checked: the service accepts any client.
+    Unchecked,
+    /// Refused; the text says why, and is sent to the client.
+    Refused(String),
+}
 
 /// Who is on the other end, as the kernel reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,18 +73,31 @@ fn reject(reason: RejectReason, detail: impl Into<String>) -> Response {
 }
 
 /// The state of one connection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Gate {
+    authorization: Authorization,
     greeted: bool,
 }
 
 impl Gate {
+    /// A connection whose client's signature check ended in `authorization`.
+    #[must_use]
+    pub const fn new(authorization: Authorization) -> Self {
+        Self {
+            authorization,
+            greeted: false,
+        }
+    }
+
     #[must_use]
     pub const fn greeted(&self) -> bool {
         self.greeted
     }
 
     pub fn admit(&mut self, request: &Request, caller: &Caller) -> Admission {
+        if let Authorization::Refused(why) = &self.authorization {
+            return Admission::Close(reject(RejectReason::NotAuthorized, why.clone()));
+        }
         if !self.greeted {
             return match request {
                 Request::Hello { protocol_version } if *protocol_version == PROTOCOL_VERSION => {

@@ -42,6 +42,8 @@ impl Service {
     fn start(journal: &Path, pipe: &str) -> Self {
         let child = Command::new(zerphyxd())
             .arg("--console")
+            // The test binaries are not signed.
+            .arg("--allow-unsigned-clients")
             .arg("--policy")
             .arg(policy())
             .arg("--journal")

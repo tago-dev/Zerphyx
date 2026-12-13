@@ -570,9 +570,14 @@ The pipe is the privilege boundary. It is guarded on three levels:
    rebuilt on every logon or session switch; level 3 checks the session.
    The pipe also sets `PIPE_REJECT_REMOTE_CLIENTS`.
 2. **Client identity** — on connect the server calls `GetNamedPipeClientProcessId`,
-   opens the process, and verifies with `WinVerifyTrust` that the image's
-   Authenticode signature chains to the Zerphyx publisher certificate. An
-   arbitrary user process cannot issue privileged commands.
+   and verifies with `WinVerifyTrust` that the image carries an intact
+   Authenticode signature by a **pinned key**: the SHA-256 of the signer's
+   public key must be in `crates/zerphyx-peer/trusted-signers.txt` (or a
+   `--trust-signer` flag). A self-signed key is accepted only through its
+   pin; a CA-trusted signature by any other key is refused. A refused
+   client is answered `NotAuthorized` and disconnected before `Hello`. An
+   arbitrary user process cannot issue privileged commands. See
+   docs/SIGNING.md.
 3. **Command authorization** — read-only commands (`GetStatus`, `ListProfiles`,
    `GetJournalHistory`) are open to a verified client. Mutating commands
    additionally require the caller to be in an interactive session.
@@ -592,8 +597,9 @@ for the running `Zerphyx` service, which the SCM must record as
 or reconfigure a service, and the check needs no access to the service
 process, which a standard user does not have. `zerphyxd --console` is
 accepted only with `--console-service`, and then must be an elevated
-`zerphyxd.exe`. Still open: `WinVerifyTrust` on the server image, which
-needs the certificate.
+`zerphyxd.exe`. Still open: `WinVerifyTrust` on the server image -- the
+same key-pin check as the service's check of its clients, in the other
+direction (`zerphyx_peer::verify_file`).
 
 Where the code lives: the server end (`zerphyx_platform::pipe_server`)
 needs Win32 and `unsafe`; the client (`zerphyx_ipc::client`) is plain

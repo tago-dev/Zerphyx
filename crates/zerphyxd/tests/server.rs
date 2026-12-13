@@ -18,11 +18,13 @@ use zerphyx_ipc::{
     ClientError, Event, Frame, Message, ReadError, RejectReason, Request, Response, ServiceState,
     read_frame, write_frame,
 };
+use zerphyx_peer::signature::KeyPin;
 use zerphyx_platform::{CLIENT_ACCESS, PipeListener, PipeSecurity};
 use zerphyx_testkit::{
     FakeAdapter, FakeClock, FakeJournal, FakePrivilege, FakeProcessQuery, FakeSystem,
     RecordingLogSink,
 };
+use zerphyxd::connection::ClientTrust;
 use zerphyxd::host::{Host, Ports};
 use zerphyxd::server::{Command, Shared, run_host, serve};
 
@@ -40,9 +42,17 @@ fn unique_name() -> String {
     )
 }
 
-/// A running service on `name`, fakes behind it. The host lives on its own
-/// thread, as in `main`; dropping the returned sender stops it.
+/// A running service on `name`, fakes behind it, accepting any client: the
+/// test executable is not signed. The host lives on its own thread, as in
+/// `main`; dropping the returned sender stops it.
 fn start_service(name: &str) -> (mpsc::Sender<zerphyxd::server::Command>, Arc<Shared>) {
+    start_service_trusting(name, ClientTrust::AnyClient)
+}
+
+fn start_service_trusting(
+    name: &str,
+    trust: ClientTrust,
+) -> (mpsc::Sender<zerphyxd::server::Command>, Arc<Shared>) {
     let (commands, inbox) = mpsc::channel();
     let (ready, shared_rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -90,7 +100,8 @@ fn start_service(name: &str) -> (mpsc::Sender<zerphyxd::server::Command>, Arc<Sh
     let mut listener = PipeListener::bind(name, PipeSecurity::from_sddl(TEST_SDDL)).unwrap();
     let server_commands = commands.clone();
     let server_shared = Arc::clone(&shared);
-    std::thread::spawn(move || serve(&mut listener, &server_commands, &server_shared));
+    let trust = Arc::new(trust);
+    std::thread::spawn(move || serve(&mut listener, &server_commands, &server_shared, &trust));
     (commands, shared)
 }
 
@@ -163,6 +174,35 @@ fn a_client_that_skips_hello_is_refused_and_disconnected() {
             })
         ));
         // Then the service hangs up.
+        assert!(matches!(
+            read_frame(&mut pipe),
+            Err(ReadError::Closed | ReadError::Io(_))
+        ));
+    });
+}
+
+/// Level 2: this test executable is not signed, so a service that trusts
+/// only a signer refuses it before Hello, and hangs up.
+#[test]
+fn an_unsigned_client_is_refused_and_disconnected() {
+    let name = unique_name();
+    let _service = start_service_trusting(&name, ClientTrust::Signers(vec![KeyPin([7; 32])]));
+
+    within("the unsigned client", move || {
+        let mut pipe = std::fs::OpenOptions::new()
+            .access_mode(CLIENT_ACCESS)
+            .open(&name)
+            .unwrap();
+        let hello = Request::Hello {
+            protocol_version: zerphyx_ipc::PROTOCOL_VERSION,
+        };
+        write_frame(&mut pipe, &Frame::request(1, hello)).unwrap();
+        let answer = read_frame(&mut pipe).unwrap();
+        let Message::Response(Response::Reject { reason, detail }) = answer.message else {
+            panic!("expected a refusal, got {:?}", answer.message);
+        };
+        assert_eq!(reason, RejectReason::NotAuthorized);
+        assert!(detail.contains("not signed"), "{detail}");
         assert!(matches!(
             read_frame(&mut pipe),
             Err(ReadError::Closed | ReadError::Io(_))

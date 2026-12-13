@@ -73,6 +73,13 @@ jobs:
       - name: Platform tests (elevated, mutating)
         run: cargo test -p zerphyx-platform --features platform-tests --test service_adapter --locked
 
+      # WinVerifyTrust on real signatures: tools/signing creates a throwaway
+      # self-signed key in the runner's user store, signs copies of a test
+      # binary, and deletes the key. Proves the scripts' pin is the key the
+      # service reads, and that a tampered or unsigned copy is refused.
+      - name: Client signature check with real signatures (mutating)
+        run: cargo test -p zerphyx-peer --features platform-tests --test signing --locked
+
       # The crash gate again, with a real throwaway service in the plan: the
       # harness registers itself as a service, and every boundary is swept
       # with it stopped, disabled and restored. This is what closes "every
