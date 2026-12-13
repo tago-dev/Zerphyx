@@ -18,7 +18,9 @@
 .EXAMPLE
     .\tools\signing\sign.ps1 -Thumbprint 0123ABCD... target\release\zerphyx-cli.exe
 #>
-[CmdletBinding()]
+# No positional binding: otherwise a second file name would be bound to
+# -TimestampServer, the next parameter in order.
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)]
     [string] $Thumbprint,

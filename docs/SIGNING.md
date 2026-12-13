@@ -37,6 +37,11 @@ On the Windows machine that builds releases, in PowerShell:
 .\tools\signing\new-signing-key.ps1
 ```
 
+Run it from Windows PowerShell or PowerShell 7 directly. If
+`New-SelfSignedCertificate` says the `Cert` drive does not exist, a
+Windows PowerShell started from PowerShell 7 inherited 7's module path:
+open Windows PowerShell on its own instead.
+
 It prints two lines:
 
 ```
