@@ -2,7 +2,7 @@
 //! interactive session.
 
 use zerphyx_ipc::{PROTOCOL_VERSION, RejectReason, Request, Response};
-use zerphyxd::connection::{Admission, Caller, Gate};
+use zerphyxd::connection::{Admission, Authorization, Caller, Gate};
 
 const DESKTOP: Caller = Caller {
     pid: 10,
@@ -32,7 +32,7 @@ fn reason(admission: &Admission) -> Option<RejectReason> {
 }
 
 fn greeted() -> Gate {
-    let mut gate = Gate::default();
+    let mut gate = Gate::new(Authorization::Verified);
     assert_eq!(
         gate.admit(&hello(PROTOCOL_VERSION), &DESKTOP),
         Admission::Answer(Response::Ack)
@@ -50,7 +50,7 @@ fn only_session_zero_and_unknown_sessions_are_not_interactive() {
 #[test]
 fn anything_before_hello_closes_the_connection() {
     for first in [Request::GetStatus, Request::Deactivate] {
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Authorization::Verified);
         let admission = gate.admit(&first, &DESKTOP);
         assert!(matches!(admission, Admission::Close(_)), "{first:?}");
         assert_eq!(reason(&admission), Some(RejectReason::HelloRequired));
@@ -61,7 +61,7 @@ fn anything_before_hello_closes_the_connection() {
 #[test]
 fn another_protocol_version_closes_the_connection() {
     for version in [0, PROTOCOL_VERSION + 1, u32::MAX] {
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Authorization::Verified);
         let admission = gate.admit(&hello(version), &DESKTOP);
         assert!(matches!(admission, Admission::Close(_)));
         assert_eq!(reason(&admission), Some(RejectReason::VersionMismatch));
@@ -115,4 +115,28 @@ fn reads_pass_from_any_session_changes_only_from_an_interactive_one() {
             }
         }
     }
+}
+
+#[test]
+fn a_refused_client_is_disconnected_before_hello() {
+    let mut gate = Gate::new(Authorization::Refused(
+        "the client is not signed".to_owned(),
+    ));
+    let admission = gate.admit(&hello(PROTOCOL_VERSION), &DESKTOP);
+    assert_eq!(reason(&admission), Some(RejectReason::NotAuthorized));
+    assert!(matches!(admission, Admission::Close(_)));
+    assert!(!gate.greeted());
+}
+
+#[test]
+fn an_unchecked_client_is_served_like_a_verified_one() {
+    let mut gate = Gate::new(Authorization::Unchecked);
+    assert_eq!(
+        gate.admit(&hello(PROTOCOL_VERSION), &DESKTOP),
+        Admission::Answer(Response::Ack)
+    );
+    assert_eq!(
+        gate.admit(&Request::GetStatus, &DESKTOP),
+        Admission::Forward
+    );
 }

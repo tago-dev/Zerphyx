@@ -688,6 +688,7 @@ dependencies = [
  "windows-service",
  "zerphyx-core",
  "zerphyx-ipc",
+ "zerphyx-peer",
  "zerphyx-platform",
  "zerphyx-testkit",
 ]

@@ -18,8 +18,8 @@
 //!   tests: the server image must be `zerphyxd.exe` and its token elevated.
 //!   A standard user cannot produce an elevated process either.
 //!
-//! Signature verification of the server image (`WinVerifyTrust`) is still
-//! open: it needs the code-signing certificate.
+//! [`signature`] is the other direction: the service's check that a client
+//! is signed by a key it trusts (level 2 of ARCHITECTURE.md, "Security").
 //!
 //! Everything here reads; nothing changes the machine. The judgement is
 //! portable and tested on every OS; only [`verify_server`] needs Windows.
@@ -28,10 +28,15 @@
 
 use std::fmt;
 
+pub mod signature;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
+mod win_signature;
+#[cfg(windows)]
 pub use win::{server_pid, verify_server};
+#[cfg(windows)]
+pub use win_signature::{signature_of_file, verify_client, verify_file};
 
 /// The service's name in the SCM, as the installer registers it.
 pub const SERVICE_NAME: &str = "Zerphyx";

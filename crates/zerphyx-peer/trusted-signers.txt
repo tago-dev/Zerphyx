@@ -1,0 +1,8 @@
+# Keys whose Authenticode signatures zerphyxd accepts from pipe clients.
+#
+# One SHA-256 key pin per line (64 hex digits): the hash of the signer
+# certificate's public key, as tools/signing/new-signing-key.ps1 prints it.
+# Blank lines and text after '#' are ignored. See docs/SIGNING.md.
+#
+# Add a key here, with a comment naming it, before the builds it signs ship.
+# Remove a key only once no supported build is signed with it.

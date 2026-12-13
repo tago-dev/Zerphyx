@@ -90,9 +90,12 @@ therefore the primary security surface. It is defended on three levels:
     pipe squatting.
 
 2.  **Client identity** --- on connect, the server resolves the caller via
-    `GetNamedPipeClientProcessId` and verifies that the client image's
-    Authenticode signature chains to the Zerphyx publisher certificate.
-    An arbitrary user process cannot issue privileged commands.
+    `GetNamedPipeClientProcessId` and verifies that the client image
+    carries an intact Authenticode signature by a key pinned in the
+    service (docs/SIGNING.md). An arbitrary user process cannot issue
+    privileged commands. A process of the same user can still inject into
+    a signed client it started; level 3 and the policy bound what it can
+    do.
 
 3.  **Command authorization** --- read-only commands are available to any
     verified client. Mutating commands additionally require the caller to
@@ -171,7 +174,13 @@ If a future feature risks anti-cheat conflicts, it must be rejected.
 
 Authenticode signing is **mandatory**, not aspirational. It is load-bearing:
 the service's client-verification check depends on it, so an unsigned build
-cannot authorize a UI client.
+cannot authorize a UI client. The service trusts signer *keys*, pinned in
+the build, not certificate authorities: builds are signed today with a
+self-signed key kept on the build machine, and a CA-issued certificate is
+needed only so that Windows and SmartScreen recognise the publisher
+(docs/SIGNING.md). `--allow-unsigned-clients` turns the check off for
+development and tests; on an installed service only an administrator can
+set it.
 
 Zerphyx is written in Rust. Memory safety is a security property here, not
 a style choice: the service runs as LocalSystem and parses input from a

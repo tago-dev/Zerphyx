@@ -55,3 +55,14 @@ fn a_squatter_is_not_a_console_service_either() {
         "a squatter passed the console check"
     );
 }
+
+/// The test executable is not signed, so as a pipe client the service
+/// would refuse it.
+#[test]
+fn this_unsigned_process_is_not_a_trusted_client() {
+    use zerphyx_peer::signature::{KeyPin, SignatureRefusal};
+    assert_eq!(
+        zerphyx_peer::verify_client(std::process::id(), &[KeyPin([0; 32])]),
+        Err(SignatureRefusal::Unsigned)
+    );
+}

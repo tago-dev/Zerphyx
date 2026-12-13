@@ -413,7 +413,8 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 - `zerphyx-ipc`: envelope, message enums, frame I/O, client (done)
 - `zerphyx_platform::pipe_server`: explicit DACL, first instance,
   `GetNamedPipeClientProcessId` (done); the client's check of the server
-  (done, `zerphyx-peer`); `WinVerifyTrust` chain verification (open)
+  (done, `zerphyx-peer`); `WinVerifyTrust` on the client, pinned to the
+  signer's key (done, `zerphyx_peer::verify_client`, docs/SIGNING.md)
 - `zerphyxd`: session host, recovery on start, the gate, the pipe loop
   (done, `--console`); the SCM dispatcher (done)
 - `zerphyx-cli`: exercises the full command set with no UI (done)
@@ -568,8 +569,10 @@ session the journal still holds as active when `zerphyxd` starts -- after
 a reboot or a service restart -- is rolled back before the pipe opens, as
 v1 did. Each boot starts from the pre-state; the user activates again.
 
-Obtaining the code-signing certificate should start **here** at the latest —
-client verification cannot be tested without it.
+Client verification no longer waits for the certificate: the service pins
+signer keys, so a self-signed key generated with `tools/signing` signs
+builds now (docs/SIGNING.md). The CA-issued certificate is needed for R5,
+so that Windows and SmartScreen name the publisher.
 
 **Exit:** `zerphyx-cli activate standard` (or `ultra`) performs a full
 transaction through the service. The built-in profiles are `standard` and
@@ -619,7 +622,7 @@ not reversible and is not a `Mutation`.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | **Slint licensing.** The royalty-free desktop license requires visible attribution; the alternatives are GPLv3 or a paid license. | Legal blocker on a commercial release if missed | Attribution in the About view from the first UI commit. Re-check the license terms before R5. |
-| **Code-signing certificate.** Client verification depends on it. EV cert ≈ $300–600/yr with identity validation that can take weeks. | Blocks R3 testing and R5 entirely | Start acquisition during R1. |
+| **Code-signing certificate.** Windows and SmartScreen show an unknown publisher without it. OV ≈ €209/yr (Certum, cloud key); EV no longer bypasses SmartScreen; identity validation can take weeks. | Blocks R5 (public release); no longer R3, since the service pins a self-signed key | Order before R5; pin its key next to the self-signed one. |
 | **ETW provider contention.** Another consumer can hold the kernel process provider. | Game detection silently stops | Done in R2: `AutoWatcher` falls back to Toolhelp polling when ETW cannot start or is lost mid-run, and reports it (`BackendChanged`); tested by stopping the session from outside. |
 | **Behavioral drift.** Rust silently diverges from v1/C++ semantics. | Recovery bugs found in production | Shared `policy.toml`, ported test suites, C++-written journals kept as golden files the Rust codec must decode and reproduce byte for byte. |
 | **Porting C++ "by feel".** Lessons encoded in C++ comments and tests get lost. | Reintroduced defects (endless recovery replay, optimistic recovery) | Each C++ test is ported before its code is deleted; deletions happen per tier, only after the Rust tier is green. |

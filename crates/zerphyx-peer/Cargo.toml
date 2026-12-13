@@ -1,6 +1,6 @@
 [package]
 name = "zerphyx-peer"
-description = "Read-only check, for clients, that the server end of the pipe is the Zerphyx service."
+description = "Read-only checks of the other end of the pipe: the client's check of the service, the service's check of a client's signature."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,11 +14,18 @@ publish.workspace = true
 # the registry or a service (ARCHITECTURE.md, "Dependency direction").
 #
 # The judgement itself (`judge_*`, `executable_name`) is portable and
-# tested on Linux; only `verify_server` needs Windows.
+# tested on Linux; only `verify_server` and `verify_client` need Windows.
+# `verify_client` reads a client image's Authenticode signature
+# (`WinVerifyTrust`) for the service; it adds nothing to any certificate
+# store.
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_System_Pipes",
     "Win32_System_Services",
     "Win32_System_Threading",
@@ -48,3 +55,9 @@ dbg_macro = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 undocumented_unsafe_blocks = "deny"
+
+[features]
+# Creates a throwaway self-signed code-signing certificate in the current
+# user's store (and deletes it) to sign test copies of a binary. CI runs it
+# on its disposable runner.
+platform-tests = []

@@ -71,6 +71,8 @@ impl Installed {
                 policy().into_os_string(),
                 "--journal".into(),
                 journal.as_os_str().to_owned(),
+                // The test binaries are not signed.
+                "--allow-unsigned-clients".into(),
                 "--pipe".into(),
                 pipe.into(),
                 "--log".into(),
