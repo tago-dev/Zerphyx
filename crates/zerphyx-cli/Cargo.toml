@@ -21,9 +21,11 @@ path = "src/main.rs"
 zerphyx-ipc.workspace = true
 zerphyx-peer.workspace = true
 
+# Tests only: a squatter pipe, the power scheme, a throwaway service.
 [target.'cfg(windows)'.dev-dependencies]
 zerphyx-core.workspace = true
 zerphyx-platform.workspace = true
+windows-service.workspace = true
 
 [lints]
 workspace = true

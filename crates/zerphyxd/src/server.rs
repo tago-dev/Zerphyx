@@ -33,11 +33,17 @@ use crate::host::Host;
 /// Frames queued for one client before it counts as not reading.
 const CLIENT_QUEUE: usize = 64;
 
-/// A request for the host thread, with where to send the answer.
+/// What the host thread is asked to do.
 #[derive(Debug)]
-pub struct Command {
-    pub request: Request,
-    pub reply: Sender<Response>,
+pub enum Command {
+    /// A request that passed the gate, with where to send the answer.
+    Request {
+        request: Request,
+        reply: Sender<Response>,
+    },
+    /// The service is stopping: answer nothing more, end the active session.
+    /// Sent by the SCM control handler, or by the listener when it fails.
+    Stop,
 }
 
 /// What every thread shares.
@@ -114,17 +120,30 @@ impl Shared {
     }
 }
 
-/// Answers commands until every sender is gone. Publishes the status after
-/// each one, so `GetStatus` and `StateChanged` follow every change.
+/// Answers commands until [`Command::Stop`] or until every sender is gone.
+/// Publishes the status after each change, so `GetStatus` and
+/// `StateChanged` follow every change.
+///
+/// However the loop ends, the active session is ended before this returns:
+/// an optimization never outlives the service. A change already running
+/// finishes first -- the host takes one command at a time.
 pub fn run_host(host: &mut Host<'_>, commands: &Receiver<Command>, shared: &Shared) {
     shared.publish(host.status());
     for command in commands {
-        let mutating = command.request.is_mutating();
-        let response = host.handle(command.request);
+        let Command::Request { request, reply } = command else {
+            break;
+        };
+        let mutating = request.is_mutating();
+        let response = host.handle(request);
         if mutating {
             shared.publish(host.status());
         }
-        let _ = command.reply.send(response);
+        let _ = reply.send(response);
+    }
+    // Requests that reach the channel from here on are dropped unanswered
+    // with it; their clients read "the service stopped while answering".
+    if host.stop().is_some() {
+        shared.publish(host.status());
     }
 }
 
@@ -223,7 +242,7 @@ fn forward(request: Request, commands: &Sender<Command>, shared: &Shared) -> Res
     };
 
     let (reply, answer) = mpsc::channel();
-    if commands.send(Command { request, reply }).is_err() {
+    if commands.send(Command::Request { request, reply }).is_err() {
         return internal("the service is shutting down");
     }
     answer

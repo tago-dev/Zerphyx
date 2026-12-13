@@ -298,3 +298,33 @@ fn start_with_a_clean_journal_does_nothing() {
     );
     assert!(f.journal.view().resumed.is_empty());
 }
+
+#[test]
+fn stopping_ends_the_active_session() {
+    let f = Fixture::new();
+    let mut host = f.host();
+    let activated = report(host.handle(activate("standard")));
+    assert!(activated.success, "{:?}", activated.results);
+    assert_eq!(f.system.get("active_scheme"), "hp-guid".into());
+
+    let Some(stopped) = host.stop() else {
+        panic!("an active session must be ended at stop");
+    };
+    let stopped = report(stopped);
+    assert!(stopped.success, "{:?}", stopped.results);
+    assert!(stopped.rollback_complete);
+    assert_eq!(stopped.session.id, activated.session.id);
+    // An optimization never outlives the service.
+    assert_eq!(f.system.get("active_scheme"), "balanced-guid".into());
+    assert_eq!(f.journal.view().final_status, SessionStatus::Restored);
+    assert_eq!(host.status().state, ServiceState::Idle);
+}
+
+#[test]
+fn stopping_with_nothing_active_touches_nothing() {
+    let f = Fixture::new();
+    let mut host = f.host();
+    assert!(host.stop().is_none());
+    assert!(f.power.applied().is_empty());
+    assert!(f.journal.view().resumed.is_empty());
+}

@@ -87,6 +87,13 @@ jobs:
       - name: zerphyxd end to end (elevated, mutating)
         run: cargo test -p zerphyxd --features platform-tests --test console --locked
 
+      # The same binary installed as a throwaway LocalSystem service: the SCM
+      # starts it, a client turns `standard` on, and an SCM stop must roll
+      # it back before the service reports Stopped (R3: an optimization
+      # never outlives the service). Creates and deletes a service.
+      - name: zerphyxd under the SCM (elevated, mutating)
+        run: cargo test -p zerphyxd --features platform-tests --test service --locked
+
       # The R3 exit criterion: the real zerphyx-cli runs `activate standard`
       # and `deactivate` through the real zerphyxd --console, and refuses to
       # talk to it under the default check (it is not the installed
@@ -96,6 +103,14 @@ jobs:
         run: |
           cargo build -p zerphyxd --locked
           cargo test -p zerphyx-cli --features platform-tests --test end_to_end --locked
+
+      # The same through zerphyxd installed as a throwaway LocalSystem
+      # service: the CLI's default check (the SCM's PID for the service)
+      # passes, activate and deactivate change and restore the power
+      # scheme, and once the service is stopped a squatter on its pipe is
+      # refused. Creates and deletes a service. zerphyxd was built above.
+      - name: zerphyx-cli through the SCM service (elevated, mutating)
+        run: cargo test -p zerphyx-cli --features platform-tests --test service --locked
 
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).

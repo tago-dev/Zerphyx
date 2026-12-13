@@ -17,6 +17,7 @@ zerphyx-ipc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 zerphyx-platform.workspace = true
+windows-service.workspace = true
 
 [dev-dependencies]
 zerphyx-testkit.workspace = true
