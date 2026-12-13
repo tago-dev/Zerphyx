@@ -599,6 +599,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerphyx-cli"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "zerphyx-core",
+ "zerphyx-ipc",
+ "zerphyx-peer",
+ "zerphyx-platform",
+]
+
+[[package]]
 name = "zerphyx-core"
 version = "2.0.0-alpha.1"
 dependencies = [
@@ -623,6 +633,15 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "zerphyx-peer"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "windows",
+ "zerphyx-ipc",
+ "zerphyx-platform",
 ]
 
 [[package]]

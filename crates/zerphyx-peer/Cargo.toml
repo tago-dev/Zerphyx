@@ -1,0 +1,50 @@
+[package]
+name = "zerphyx-peer"
+description = "Read-only check, for clients, that the server end of the pipe is the Zerphyx service."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Reads, never writes: the pipe's server PID, the SCM's record of the
+# service, and (console mode only) the server process's token. It changes
+# nothing on the machine, so a client depending on it still cannot touch
+# the registry or a service (ARCHITECTURE.md, "Dependency direction").
+#
+# The judgement itself (`judge_*`, `executable_name`) is portable and
+# tested on Linux; only `verify_server` needs Windows.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Pipes",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+zerphyx-ipc.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+zerphyx-platform.workspace = true
+
+# Like zerphyx-platform, the one other crate that calls Win32, this crate
+# copies the workspace lint table with `unsafe_code` lifted, and adds the
+# rules that keep `unsafe` reviewable. Keep the tables in sync.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"

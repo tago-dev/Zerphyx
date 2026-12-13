@@ -412,11 +412,11 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 
 - `zerphyx-ipc`: envelope, message enums, frame I/O, client (done)
 - `zerphyx_platform::pipe_server`: explicit DACL, first instance,
-  `GetNamedPipeClientProcessId` (done); `WinVerifyTrust` chain
-  verification and the client's check of the server (open)
+  `GetNamedPipeClientProcessId` (done); the client's check of the server
+  (done, `zerphyx-peer`); `WinVerifyTrust` chain verification (open)
 - `zerphyxd`: session host, recovery on start, the gate, the pipe loop
   (done, `--console`); the SCM dispatcher (open)
-- `zerphyx-cli`: exercises the full command set with no UI
+- `zerphyx-cli`: exercises the full command set with no UI (done)
 
 > **Status.** Protocol done (`crates/zerphyx-ipc`, no Win32, tested on
 > Linux too): the 12-byte envelope and the message set from
@@ -497,6 +497,37 @@ every adapter (port of `tests/crash/`). Then the C++ tree is removed entirely
 >
 > Next: run under the SCM (dispatcher, install for tests), then
 > `zerphyx-cli` and the exit criterion.
+>
+> **`zerphyx-cli` done.** `crates/zerphyx-cli`: `status`, `profiles`,
+> `select`, `activate [PROFILE]` (default: the selected one),
+> `deactivate`, `history [LIMIT]`, `rollback SESSION` -- every request of
+> protocol version 1. Exit status 0 done, 1 failed or refused, 2 usage, 3
+> a rollback that did not complete. Parsing and every command are tested
+> on Linux against a scripted service; arguments are parsed by hand, as in
+> zerphyxd, so the planned `clap` is not a dependency.
+>
+> **The client checks the server** (`crates/zerphyx-peer`), after opening
+> the pipe and before `Hello`, so a squatter is sent nothing
+> (`zerphyx_ipc::client::open` was split out of `connect` for this). The
+> pipe's server PID (`GetNamedPipeServerProcessId`) must be the PID the
+> SCM holds for the running `Zerphyx` service, and the SCM must record it
+> as `zerphyxd.exe` running as `LocalSystem`. That needs no access to the
+> service process (a standard user has none) and only an administrator
+> can install or change a service. `--console-service` accepts
+> `zerphyxd --console` instead: an elevated `zerphyxd.exe`. `--service
+> NAME` names a throwaway test service. The crate only reads; it is the
+> second crate allowed `unsafe`, so the CLI and the UI still do not depend
+> on `zerphyx-platform`. Tests: the judgement on Linux; on Windows, a pipe
+> held by the test process is refused both ways, and the real CLI against
+> such a squatter exits 1 with the squatter having received nothing.
+>
+> **Exit criterion, console mode.** An elevated CI step runs the real
+> `zerphyx-cli` against the real `zerphyxd --console`: refused under the
+> default check, then `activate standard` moves the power scheme,
+> `status` reports it active, a second activation and `activate
+> competitive` are refused, and `deactivate` brings the scheme back.
+> Running the same through the SCM-installed service waits for the
+> dispatcher.
 
 By the end of this phase the product is functionally complete and testable
 headless. Everything after is presentation.
@@ -509,8 +540,11 @@ v1 did. Each boot starts from the pre-state; the user activates again.
 Obtaining the code-signing certificate should start **here** at the latest —
 client verification cannot be tested without it.
 
-**Exit:** `zerphyx-cli activate competitive` performs a full transaction
-through the service. Killing the service mid-transaction still recovers.
+**Exit:** `zerphyx-cli activate standard` (or `ultra`) performs a full
+transaction through the service. The built-in profiles are `standard` and
+`ultra`, as in v1; "competitive" is the name of the mode
+(`ActivateCompetitiveMode`), not of a profile, and stays unknown (decided
+2026-12-13). Killing the service mid-transaction still recovers.
 
 ---
 

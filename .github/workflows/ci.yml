@@ -87,6 +87,16 @@ jobs:
       - name: zerphyxd end to end (elevated, mutating)
         run: cargo test -p zerphyxd --features platform-tests --test console --locked
 
+      # The R3 exit criterion: the real zerphyx-cli runs `activate standard`
+      # and `deactivate` through the real zerphyxd --console, and refuses to
+      # talk to it under the default check (it is not the installed
+      # service). Cargo gives a test only its own package's binaries, so
+      # zerphyxd is built first. Changes the power scheme.
+      - name: zerphyx-cli end to end (elevated, mutating)
+        run: |
+          cargo build -p zerphyxd --locked
+          cargo test -p zerphyx-cli --features platform-tests --test end_to_end --locked
+
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).
   #

@@ -123,16 +123,27 @@ impl<S: Read + Write> Client<S> {
 
 /// Opens `pipe_name` and completes the handshake.
 ///
+/// Sends `Hello` to whoever holds the name. A client that must know it is
+/// talking to the service first calls [`open`], checks the server end of
+/// the handle (`zerphyx-peer`), and only then calls [`Client::handshake`].
+#[cfg(windows)]
+pub fn connect(
+    pipe_name: &str,
+    timeout: std::time::Duration,
+) -> Result<Client<std::fs::File>, ClientError> {
+    Client::handshake(open(pipe_name, timeout)?)
+}
+
+/// Opens `pipe_name` without sending anything, waiting up to `timeout`
+/// while every instance is busy.
+///
 /// Asks for exactly the access the service's DACL grants (read, write
 /// data, write attributes); `GENERIC_WRITE` would be refused, since it
 /// includes creating pipe instances. Identification-level impersonation
 /// only: whoever holds the pipe may learn who connected, but never act as
 /// the user.
 #[cfg(windows)]
-pub fn connect(
-    pipe_name: &str,
-    timeout: std::time::Duration,
-) -> Result<Client<std::fs::File>, ClientError> {
+pub fn open(pipe_name: &str, timeout: std::time::Duration) -> Result<std::fs::File, ClientError> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::time::Instant;
 
@@ -140,13 +151,13 @@ pub fn connect(
     const ERROR_PIPE_BUSY: i32 = 231;
 
     let deadline = Instant::now() + timeout;
-    let file = loop {
+    loop {
         let opened = std::fs::OpenOptions::new()
             .access_mode(CLIENT_ACCESS)
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(pipe_name);
         match opened {
-            Ok(file) => break file,
+            Ok(file) => return Ok(file),
             // Every instance is serving someone; one frees up shortly.
             Err(error)
                 if error.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline =>
@@ -155,6 +166,5 @@ pub fn connect(
             }
             Err(error) => return Err(ClientError::Connect(error)),
         }
-    };
-    Client::handshake(file)
+    }
 }
