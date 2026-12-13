@@ -19,8 +19,18 @@ fn script(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Windows PowerShell 5.1. `PSModulePath` is not passed on: when the test
+/// runs under PowerShell 7 (as on the CI runner), the inherited path points
+/// 5.1 at 7's modules, `Microsoft.PowerShell.Security` fails to load, and
+/// the `Cert:` drive does not exist.
+fn windows_powershell() -> Command {
+    let mut command = Command::new("powershell.exe");
+    command.env_remove("PSModulePath");
+    command
+}
+
 fn powershell(script: &Path, args: &[&str]) -> String {
-    let output = Command::new("powershell.exe")
+    let output = windows_powershell()
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -78,7 +88,7 @@ impl Key {
 
 impl Drop for Key {
     fn drop(&mut self) {
-        let _ = Command::new("powershell.exe")
+        let _ = windows_powershell()
             .args(["-NoProfile", "-NonInteractive", "-Command"])
             .arg(format!(
                 r"Remove-Item -LiteralPath 'Cert:\CurrentUser\My\{}' -DeleteKey",
