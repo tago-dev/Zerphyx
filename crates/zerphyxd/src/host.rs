@@ -157,6 +157,32 @@ impl<'a> Host<'a> {
         }
     }
 
+    /// When the service stops: end the active session, if there is one,
+    /// before the process goes -- an optimization never outlives the service
+    /// (MIGRATION.md, R3 decision). Returns the rollback's answer, `None`
+    /// when nothing was active.
+    ///
+    /// If the journal cannot be reopened the session stays recorded as
+    /// active, and the next start ends it before the pipe opens; either way
+    /// nothing optimized is left behind past the next start.
+    pub fn stop(&mut self) -> Option<Response> {
+        let id = self.active.as_ref()?.id.clone();
+        self.ports
+            .log
+            .info(&format!("ending session {id} before the service stops"));
+        let response = self.deactivate();
+        match &response {
+            Response::TransactionResult(report) if report.success && report.rollback_complete => {
+                self.ports.log.info(&format!("session {id} ended"));
+            }
+            _ => self.ports.log.error(&format!(
+                "session {id} was not fully ended before the service stopped; \
+                 the next start rolls back what the journal still holds: {response:?}"
+            )),
+        }
+        Some(response)
+    }
+
     fn activate(&mut self, name: &str) -> Response {
         if let Some(active) = &self.active {
             return reject(

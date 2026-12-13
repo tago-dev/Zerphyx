@@ -87,6 +87,13 @@ jobs:
       - name: zerphyxd end to end (elevated, mutating)
         run: cargo test -p zerphyxd --features platform-tests --test console --locked
 
+      # The same binary installed as a throwaway LocalSystem service: the SCM
+      # starts it, a client turns `standard` on, and an SCM stop must roll
+      # it back before the service reports Stopped (R3: an optimization
+      # never outlives the service). Creates and deletes a service.
+      - name: zerphyxd under the SCM (elevated, mutating)
+        run: cargo test -p zerphyxd --features platform-tests --test service --locked
+
   # ---------------------------------------------------------------------------
   # v1 must stay green until cutover (phase R5).
   #
